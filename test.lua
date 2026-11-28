@@ -1,4 +1,18 @@
-
+--[[
+    ╔═══════════════════════════════════════════════════════════════╗
+    ║                 ⚡ INDO-KOST ULTRA HUB v2.5 ⚡                 ║
+    ║                    👑 SMITH GANTENG 👑                        ║
+    ║       Modern Cyber Dark Edition - All-In-One Automation       ║
+    ║  - Auto Plant: Multi-Plot Selection + Auto TP ke Plot         ║
+    ║  - Auto Clean: Remote Signal + Auto Prompt + TP Jarak Jauh    ║
+    ║  - Anti-AFK: Cegah Kick Idle 20 Menit (Tombol Terpisah)       ║
+    ║  - Alur Clean: Bersih > Tunggu Sampah > Ambil > Buang         ║
+║  - Anti-Detect: Jitter TP + Random Delay + Rate Limit         ║
+    ║  - Kompatibel multi-executor (fallback otomatis)              ║
+    ║  - Auto Acc Penyewa + Spin Gratis saat 10 Penyewa (Terpisah)  ║
+    ║  - High-End Glassmorphism UI with UIGradient & Micro-Tweens   ║
+    ╚═══════════════════════════════════════════════════════════════╝
+--]]
 
 -- SERVICES
 local Players = game:GetService("Players")
@@ -4269,62 +4283,116 @@ local JamAjaibHub = (function()
 
     pcall(setupBukanRumahNotifBlocker)
 
+    -- Hitung berapa kali error beruntun terjadi, untuk mendeteksi kalau sesuatu
+    -- benar-benar rusak (bukan cuma gangguan sesaat seperti kosan yang hilang)
+    local consecutiveErrors = 0
+
     local function startWorker()
-        if workerThread then return end
+        if workerThread then return end -- sudah jalan, tidak perlu start lagi
+
         workerThread = task.spawn(function()
-            while State.Running and isScriptRunning do
-                local targets = scanKosan()
-                cb.update()
-
-                local skipCycle = false
-                if Config.WaitTenant and typeof(readTenantCount) == "function" then
-                    local gCount = readTenantCount()
-                    if gCount ~= nil and gCount <= 0 then
-                        State.WaitingTenant = true
-                        State.LastResult = "Menunggu penyewa... (0 Penyewa)"
+            -- pcall LUAR: jaring pengaman terakhir. Apapun yang terjadi di dalam,
+            -- fungsi ini TIDAK PERNAH keluar lewat error mentah, supaya baris
+            -- "workerThread = nil" di paling bawah PASTI selalu jalan - ini yang
+            -- membuat tombol START bisa dipakai lagi kalau sampai ada masalah.
+            local fatalOk, fatalErr = pcall(function()
+                while State.Running and isScriptRunning do
+                    -- pcall DALAM: satu siklus (scan + tembak). Kalau ada error di sini
+                    -- (misal kosan hilang di tengah proses), cukup dicatat & dilewati,
+                    -- lanjut ke siklus berikutnya seperti biasa - TIDAK mematikan worker.
+                    local cycleOk, cycleErr = pcall(function()
+                        local targets = scanKosan()
                         cb.update()
-                        skipCycle = true
-                    end
-                end
 
-                if not skipCycle then
-                    -- Kumpulkan kosan yang ada penyewa (jika kosong, langsung pindah ke yang ada penyewa)
-                    local activeTargets = {}
-                    for _, t in ipairs(targets) do
-                        if not Config.WaitTenant or hasTenant(t.Model) then
-                            table.insert(activeTargets, t)
+                        local skipCycle = false
+                        if Config.WaitTenant and typeof(readTenantCount) == "function" then
+                            local gCount = readTenantCount()
+                            if gCount ~= nil and gCount <= 0 then
+                                State.WaitingTenant = true
+                                State.LastResult = "Menunggu penyewa... (0 Penyewa)"
+                                cb.update()
+                                skipCycle = true
+                            end
                         end
-                    end
 
-                    if Config.WaitTenant and #activeTargets == 0 and #targets > 0 then
-                        State.WaitingTenant = true
-                        State.LastResult = "Semua kamar kosong. Menunggu penyewa..."
-                        cb.update()
-                    else
-                        State.WaitingTenant = false
-                        local now = os.clock()
-                        for _, t in ipairs(activeTargets) do
-                            if not State.Running or not isScriptRunning then break end
-                            local key = t.Id or t.Model
-                            local lastShot = State.RecentShots[key]
-                            if not lastShot or (now - lastShot >= Config.CooldownPerRoom) then
-                                local didShoot = shootTarget(t)
-                                if didShoot then
-                                    local delayTime = (typeof(AntiDetect) ~= "nil" and AntiDetect.cfg.Enabled)
-                                        and AntiDetect.jitterDelay(Config.ShootDelay)
-                                        or Config.ShootDelay
-                                    task.wait(delayTime)
+                        if not skipCycle then
+                            -- Kumpulkan kosan yang ada penyewa (jika kosong, langsung pindah ke yang ada penyewa)
+                            local activeTargets = {}
+                            for _, t in ipairs(targets) do
+                                if not Config.WaitTenant or hasTenant(t.Model) then
+                                    table.insert(activeTargets, t)
+                                end
+                            end
+
+                            if Config.WaitTenant and #activeTargets == 0 and #targets > 0 then
+                                State.WaitingTenant = true
+                                State.LastResult = "Semua kamar kosong. Menunggu penyewa..."
+                                cb.update()
+                            else
+                                State.WaitingTenant = false
+                                local now = os.clock()
+                                for _, t in ipairs(activeTargets) do
+                                    if not State.Running or not isScriptRunning then break end
+
+                                    -- Lindungi SATU tembakan saja di sini juga, supaya kalau 1 kosan
+                                    -- di tengah daftar bermasalah, kosan-kosan lain di siklus yang
+                                    -- sama tetap lanjut ditembak (tidak ikut gagal semua).
+                                    local shotOk, shotErr = pcall(function()
+                                        local key = t.Id or t.Model
+                                        local lastShot = State.RecentShots[key]
+                                        if not lastShot or (now - lastShot >= Config.CooldownPerRoom) then
+                                            local didShoot = shootTarget(t)
+                                            if didShoot then
+                                                local delayTime = (typeof(AntiDetect) ~= "nil" and AntiDetect.cfg.Enabled)
+                                                    and AntiDetect.jitterDelay(Config.ShootDelay)
+                                                    or Config.ShootDelay
+                                                task.wait(delayTime)
+                                            end
+                                        end
+                                    end)
+                                    if not shotOk then
+                                        warn("[Jam Ajaib] Lewati 1 kosan karena error: " .. tostring(shotErr))
+                                    end
                                 end
                             end
                         end
-                    end
-                end
+                    end)
 
-                local waitTime = (typeof(AntiDetect) ~= "nil" and AntiDetect.cfg.Enabled)
-                    and AntiDetect.jitterDelay(Config.Interval)
-                    or Config.Interval
-                task.wait(waitTime)
+                    if cycleOk then
+                        consecutiveErrors = 0
+                    else
+                        consecutiveErrors += 1
+                        warn(string.format("[Jam Ajaib] Error di satu siklus (%d kali beruntun), dilewati & lanjut otomatis: %s", consecutiveErrors, tostring(cycleErr)))
+                        State.LastResult = "⚠️ Error di siklus ini (dilewati): " .. tostring(cycleErr)
+                        cb.update()
+
+                        -- Kalau error terus-menerus beruntun (bukan cuma sesekali), kemungkinan
+                        -- ada yang benar-benar salah (remote hilang, dsb) - berhenti DENGAN RAPI
+                        -- (bukan diam-diam macet) supaya user tahu dan bisa coba START ulang.
+                        if consecutiveErrors >= 8 then
+                            State.Running = false
+                            State.LastResult = "⛔ Dihentikan otomatis: error beruntun 8x. Coba START lagi."
+                            cb.update()
+                            warn("[Jam Ajaib] Worker dihentikan otomatis karena error beruntun 8x.")
+                            break
+                        end
+                    end
+
+                    local waitTime = (typeof(AntiDetect) ~= "nil" and AntiDetect.cfg.Enabled)
+                        and AntiDetect.jitterDelay(Config.Interval)
+                        or Config.Interval
+                    task.wait(waitTime)
+                end
+            end)
+
+            if not fatalOk then
+                warn("[Jam Ajaib] Worker berhenti karena error tak terduga: " .. tostring(fatalErr))
+                State.LastResult = "⚠️ Worker berhenti (error): " .. tostring(fatalErr) .. " - coba START lagi"
+                State.Running = false
+                cb.update()
             end
+
+            -- SELALU direset apapun yang terjadi, supaya tombol START selalu bisa dipakai lagi
             workerThread = nil
         end)
     end
