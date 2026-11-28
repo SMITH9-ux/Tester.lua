@@ -1,4 +1,5 @@
 
+
 -- SERVICES
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
@@ -3966,7 +3967,16 @@ local JamAjaibHub = (function()
         local targets = {}
         local seen = {}
         local count10, count9 = 0, 0
+        local rawHouseCount = 0 -- hitung semua kosan Lv10/9 TANPA filter kepemilikan, untuk diagnostik
+
+        -- Refresh ID kosan sendiri setiap kali scan (supaya tidak bergantung ke deteksi
+        -- yang mungkin sudah basi / belum pernah berhasil sebelumnya)
+        if Config.OwnKosanOnly and typeof(applyDetectedKosan) == "function" then
+            pcall(applyDetectedKosan, false)
+        end
+
         local tokens = (typeof(ownerTokens) == "function") and ownerTokens() or nil
+        local myExactId = CleanState and CleanState.CurrentKosanID and string.lower(tostring(CleanState.CurrentKosanID)) or ""
 
         local function evaluate(obj)
             if not obj or seen[obj] then return end
@@ -3981,10 +3991,24 @@ local JamAjaibHub = (function()
                 return
             end
 
-            -- Filter: Hanya kosan milik kita sendiri bila OwnKosanOnly aktif
-            if Config.OwnKosanOnly and tokens and typeof(isOwnedByMe) == "function" then
-                if not isOwnedByMe(obj, tokens) then
-                    return
+            -- Diagnostik: hitung semua kosan Lv10/9 yang ADA, sebelum filter kepemilikan
+            local lvlRaw = detectLevel(obj)
+            if lvlRaw == 10 or lvlRaw == 9 then rawHouseCount += 1 end
+
+            -- Filter: Hanya kosan milik kita sendiri bila OwnKosanOnly aktif.
+            -- Diterima kalau ID-nya PERSIS sama dengan kosan yang terdeteksi (paling akurat),
+            -- ATAU lolos cek kepemilikan berbasis nama/attribute (isOwnedByMe, cadangan).
+            if Config.OwnKosanOnly then
+                local idGuess = extractKosanId(obj)
+                local exactMatch = (myExactId ~= "" and myExactId ~= "-" and string.lower(tostring(idGuess)) == myExactId)
+                if not exactMatch then
+                    if tokens and typeof(isOwnedByMe) == "function" then
+                        if not isOwnedByMe(obj, tokens) then
+                            return
+                        end
+                    else
+                        return
+                    end
                 end
             end
 
@@ -4035,6 +4059,17 @@ local JamAjaibHub = (function()
 
         State.DetectedLv10 = count10
         State.DetectedLv9 = count9
+
+        -- Log diagnostik (cek lewat F9 / console executor kalau Lv10-Lv9 selalu 0)
+        if Config.OwnKosanOnly and rawHouseCount > 0 and #targets == 0 then
+            warn(string.format(
+                "[Jam Ajaib] Ada %d kosan Lv10/9 di game, TAPI 0 yang lolos filter 'Hanya Kost Sendiri'. "
+                .. "ID kosan yang dipakai sekarang: '%s'. Kemungkinan deteksi ID salah/belum berhasil - "
+                .. "coba klik tombol 🔍 Deteksi di tab Auto Clean, atau isi ID KOSAN manual di sana.",
+                rawHouseCount, tostring(CleanState and CleanState.CurrentKosanID)
+            ))
+        end
+
         return targets
     end
 
