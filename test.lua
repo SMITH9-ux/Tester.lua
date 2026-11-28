@@ -608,6 +608,121 @@ end
 CleanState.KosanOwner, CleanState.RoomNumber = parseKosanID(CleanState.CurrentKosanID)
 
 -- ========================================================
+-- AUTO-DETECT KOSAN SENDIRI (berdasarkan UserId, tanpa input manual)
+-- ========================================================
+-- Mencari model/folder kosan di Workspace yang ID atau attribute-nya cocok
+-- dengan UserId milik kita sendiri (format umum game ini: "UserID_RoomID",
+-- contoh "8833771934_19"), lalu mengisi CleanState otomatis.
+-- CATATAN: ini pencarian berdasarkan pola nama/attribute yang sudah dipakai
+-- di bagian lain script (lihat extractKosanId & isOwnedByMe). Kalau struktur
+-- kosan di game berbeda dari dugaan, hasilnya bisa tidak ketemu — di situasi
+-- itu silakan isi manual seperti biasa lewat kotak ID KOSAN.
+local function autoDetectOwnKosan()
+    local myId = tostring(LocalPlayer.UserId)
+    local myName = string.lower(LocalPlayer.Name)
+
+    local function attrMatchesMe(obj)
+        local ok, attrs = pcall(function() return obj:GetAttributes() end)
+        if not ok or not attrs then return nil end
+        -- Cek field umum pemilik lebih dulu
+        local ownerVal = attrs.Owner or attrs.OwnerId or attrs.UserId or attrs.PemilikId or attrs.Pemilik
+        if ownerVal and tostring(ownerVal) == myId then
+            local id = attrs.KosanID or attrs.kosanId or attrs.Id or attrs.ID or attrs.RoomId or attrs.RoomNumber
+            if id then return tostring(id) end
+            return nil, true -- owner cocok tapi ID eksplisit tidak ada
+        end
+        -- Kadang ID lengkap langsung ada sebagai attribute
+        local idVal = attrs.KosanID or attrs.kosanId
+        if idVal and string.find(tostring(idVal), myId, 1, true) then
+            return tostring(idVal)
+        end
+        return nil
+    end
+
+    local function nameMatchesMe(obj)
+        -- Pola persis "UserID_RoomID", contoh "8833771934_19"
+        if string.match(obj.Name, "^" .. myId .. "_%d+$") then
+            return obj.Name
+        end
+        return nil
+    end
+
+    local best, bestOwnerOnly = nil, nil
+
+    local function scanFolder(container)
+        for _, obj in ipairs(container:GetChildren()) do
+            if obj:IsA("Model") or obj:IsA("Folder") or obj:IsA("BasePart") then
+                local byName = nameMatchesMe(obj)
+                if byName then return byName end
+
+                local byAttr, ownerOnlyHit = attrMatchesMe(obj)
+                if byAttr then return byAttr end
+                if ownerOnlyHit and not bestOwnerOnly then
+                    bestOwnerOnly = obj.Name -- simpan sebagai cadangan kalau tidak ada ID eksplisit
+                end
+
+                -- Cek satu level ke dalam (mis. folder "Kosan" -> model per pemain)
+                for _, sub in ipairs(obj:GetChildren()) do
+                    if sub:IsA("Model") or sub:IsA("BasePart") then
+                        local subByName = nameMatchesMe(sub)
+                        if subByName then return subByName end
+                        local subByAttr = attrMatchesMe(sub)
+                        if subByAttr then return subByAttr end
+                    end
+                end
+            end
+        end
+        return nil
+    end
+
+    -- 1. Prioritaskan folder yang namanya mengandung kata kosan/kamar/room/plot
+    for _, child in ipairs(Workspace:GetChildren()) do
+        local lname = string.lower(child.Name)
+        if string.find(lname, "kosan", 1, true) or string.find(lname, "kamar", 1, true)
+            or string.find(lname, "room", 1, true) or string.find(lname, "plot", 1, true) then
+            best = scanFolder(child)
+            if best then break end
+        end
+    end
+
+    -- 2. Fallback: pindai langsung semua descendant Workspace (lebih lambat, dipakai kalau cara 1 gagal)
+    if not best then
+        for _, obj in ipairs(Workspace:GetDescendants()) do
+            if obj:IsA("Model") or obj:IsA("BasePart") then
+                local byName = nameMatchesMe(obj)
+                if byName then best = byName break end
+            end
+        end
+    end
+
+    best = best or bestOwnerOnly
+    if best then
+        return true, best
+    end
+    return false, nil
+end
+
+-- Terapkan hasil deteksi ke CleanState (dipanggil saat start & lewat tombol GUI)
+local function applyDetectedKosan(showLog)
+    local ok, id = autoDetectOwnKosan()
+    if ok and id and id ~= "" then
+        CleanState.CurrentKosanID = id
+        CleanState.KosanOwner, CleanState.RoomNumber = parseKosanID(id)
+        if showLog then
+            print("[IndoKost] Kosan sendiri terdeteksi otomatis: " .. id)
+        end
+        return true, id
+    end
+    if showLog then
+        warn("[IndoKost] Kosan sendiri tidak terdeteksi otomatis, silakan isi manual di kotak ID KOSAN.")
+    end
+    return false, nil
+end
+
+-- Coba deteksi otomatis sekali saat script dimuat (diam-diam, tidak mengganggu kalau gagal)
+pcall(function() applyDetectedKosan(false) end)
+
+-- ========================================================
 -- HELPER: SAFE TELEPORT (JARAK JAUH)
 -- ========================================================
 local function safeTeleport(targetPos: Vector3)
@@ -3529,9 +3644,11 @@ local JamAjaibHub = (function()
         TargetLv10      = true,   -- deteksi & tembak kosan level 10
         TargetLv9       = true,   -- deteksi & tembak kosan level 9
         OwnKosanOnly    = true,   -- deteksi hanya ke kost milik kita sendiri
+        BlockNonHouse   = true,   -- blokir objek "Bukan rumah" / non-kosan
         AutoTP          = true,   -- otomatis teleport ke depan kosan sebelum tembak
+        AutoAim         = true,   -- arahkan karakter & kamera ke kosan dengan akurat
         AutoEquip       = true,   -- otomatis equip tool Jam Ajaib dari Backpack
-        WaitTenant      = true,   -- deteksi jika tidak ada penyewa dan tunggu sampai ada penyewa
+        WaitTenant      = true,   -- jika tidak ada penyewa, lewati & pindah ke yang ada penyewa
         Interval        = 1.0,    -- detik jeda antar siklus pengecekan
         ShootDelay      = 0.35,   -- detik jeda antar tembakan ke kosan berbeda
         TpSettleDelay   = 0.15,   -- detik jeda setelah teleport sebelum tembak
@@ -3551,9 +3668,32 @@ local JamAjaibHub = (function()
         RecentShots   = {},      -- [kosanId / model] = os.clock()
     }
 
+    local NON_HOUSE_KEYWORDS = {
+        "bukan rumah", "bukan_rumah", "not house", "non house",
+        "traktor", "kandang", "palung", "sampah", "tong sampah",
+        "dustbin", "trash", "mesin", "convert", "bibit", "tanaman",
+        "kotoran", "kendaraan", "mobil", "motor"
+    }
+
     local cb = { update = function() end }
     local jamRF = nil
     local workerThread = nil
+
+    -- Objek yang SUDAH DIKONFIRMASI "Bukan Rumah" oleh server (bukan tebakan client),
+    -- supaya tidak dicoba tembak berulang-ulang terus-menerus.
+    local blacklist = {} -- [Model] = true, dan [Id] = true
+
+    local function extractServerMessage(res)
+        if type(res) == "string" then return res end
+        if type(res) == "table" then
+            return tostring(res.message or res.Message or res.msg or res.Msg or res.error or res.Error or res.reason or res.Reason or "")
+        end
+        return ""
+    end
+
+    -- Dilacak supaya kalau notif "Bukan Rumah" muncul (lewat remote terpisah di bawah),
+    -- kita tahu persis target MANA yang baru saja dicoba, lalu langsung diblacklist.
+    local lastAttemptTarget = nil
 
     local function getJamRemote()
         if jamRF and jamRF.Parent then return jamRF end
@@ -3596,6 +3736,44 @@ local JamAjaibHub = (function()
             end
         end
         return nil
+    end
+
+    -- Deteksi apakah objek adalah "Bukan rumah" / objek non-kosan
+    local function isNotHouse(obj)
+        if not obj then return true end
+        if Players:GetPlayerFromCharacter(obj) then return true end
+
+        local lname = string.lower(obj.Name)
+        for _, kw in ipairs(NON_HOUSE_KEYWORDS) do
+            if string.find(lname, kw, 1, true) then
+                return true
+            end
+        end
+
+        local okAttr, attrs = pcall(function() return obj:GetAttributes() end)
+        if okAttr and attrs then
+            for k, v in pairs(attrs) do
+                local lk = string.lower(tostring(k))
+                local lv = string.lower(tostring(v))
+                if (lk == "isrumah" or lk == "ishouse" or lk == "rumah") and v == false then
+                    return true
+                end
+                if string.find(lv, "bukan rumah", 1, true) or string.find(lk, "bukan rumah", 1, true) then
+                    return true
+                end
+            end
+        end
+
+        for _, desc in ipairs(obj:GetDescendants()) do
+            if desc:IsA("TextLabel") or desc:IsA("TextButton") then
+                local txt = string.lower(desc.Text or "")
+                if txt ~= "" and (string.find(txt, "bukan rumah", 1, true) or string.find(txt, "not a house", 1, true)) then
+                    return true
+                end
+            end
+        end
+
+        return false
     end
 
     -- Deteksi apakah kosan memiliki penyewa (kamar terisi vs kosong)
@@ -3754,7 +3932,36 @@ local JamAjaibHub = (function()
         return nil
     end
 
-    -- Pindai kosan target (Level 10 dan Level 9), dengan filter kepemilikan sendiri
+    -- Ambil titik tengah akurat dari kosan (menggunakan BoundingBox jika Model)
+    local function getKosanAimPos(obj)
+        if not obj then return nil end
+        if obj:IsA("Model") then
+            local ok, cf = pcall(function() return obj:GetBoundingBox() end)
+            if ok and cf then return cf.Position end
+        end
+        return getKosanPos(obj)
+    end
+
+    -- Arahkan karakter tepat ke titik target kosan (kamera TIDAK ikut diputar)
+    local function aimAtTarget(targetPos)
+        if not Config.AutoAim or not targetPos then return end
+
+        local char = LocalPlayer.Character
+        local hrp = char and char:FindFirstChild("HumanoidRootPart")
+        if hrp then
+            local myPos = hrp.Position
+            local flatTarget = Vector3.new(targetPos.X, myPos.Y, targetPos.Z)
+            -- Hindari NaN jika karakter tepat berada di atas/tengah target
+            if (flatTarget - myPos).Magnitude > 0.05 then
+                pcall(function()
+                    hrp.AssemblyAngularVelocity = Vector3.zero
+                    hrp.CFrame = CFrame.lookAt(myPos, flatTarget)
+                end)
+            end
+        end
+    end
+
+    -- Pindai kosan target (Level 10 dan Level 9), dengan filter kepemilikan & Bukan rumah
     local function scanKosan()
         local targets = {}
         local seen = {}
@@ -3764,6 +3971,15 @@ local JamAjaibHub = (function()
         local function evaluate(obj)
             if not obj or seen[obj] then return end
             if not (obj:IsA("Model") or obj:IsA("Folder") or obj:IsA("BasePart")) then return end
+
+            -- Lewati objek yang sudah dikonfirmasi "Bukan Rumah" oleh server sebelumnya
+            if blacklist[obj] then return end
+
+            -- Block objek "Bukan rumah" / non-kosan (tebakan dari nama/attribute/label)
+            if Config.BlockNonHouse and isNotHouse(obj) then
+                blacklist[obj] = true -- sekalian blacklist supaya tidak dicek ulang tiap scan
+                return
+            end
 
             -- Filter: Hanya kosan milik kita sendiri bila OwnKosanOnly aktif
             if Config.OwnKosanOnly and tokens and typeof(isOwnedByMe) == "function" then
@@ -3824,6 +4040,14 @@ local JamAjaibHub = (function()
 
     -- Eksekusi tembak ke 1 kosan target
     local function shootTarget(target)
+        -- Jika tiba-tiba tidak ada penyewa, batalkan & pindah ke yang ada penyewa
+        if Config.WaitTenant and not hasTenant(target.Model) then
+            State.LastTarget = string.format("%s (Lv %d)", tostring(target.Id), target.Level)
+            State.LastResult = "Kosong -> pindah ke ada penyewa"
+            cb.update()
+            return false
+        end
+
         local rf = getJamRemote()
         if not rf then
             warn("[Jam Ajaib] Remote JamAjaibService.RF.Tembak tidak ditemukan!")
@@ -3835,6 +4059,8 @@ local JamAjaibHub = (function()
         -- Auto Equip tool
         equipJamAjaib()
 
+        local aimPos = getKosanAimPos(target.Model) or target.Position
+
         -- Auto Teleport jika diaktifkan
         if Config.AutoTP and target.Position then
             safeTeleport(target.Position)
@@ -3844,16 +4070,32 @@ local JamAjaibHub = (function()
             task.wait(tpDelay)
         end
 
-        -- Delay lempar: tunggu sebentar tepat sebelum jam ajaib dilempar
+        -- Arahkan Jam Ajaib ke titik tengah kosan
+        aimAtTarget(aimPos)
+
+        -- Delay lempar: tunggu sebentar sambil tetap mengunci aim ke kosan
         if Config.ThrowDelay and Config.ThrowDelay > 0 then
-            State.LastResult = string.format("Menunggu delay lempar (%.2fs)...", Config.ThrowDelay)
+            State.LastResult = string.format("Mengarahkan & menunggu delay (%.2fs)...", Config.ThrowDelay)
             cb.update()
             local throwWait = (typeof(AntiDetect) ~= "nil" and AntiDetect.cfg.Enabled)
                 and AntiDetect.jitterDelay(Config.ThrowDelay)
                 or Config.ThrowDelay
-            task.wait(throwWait)
+            local elapsed = 0
+            while elapsed < throwWait and isScriptRunning and State.Running do
+                local dt = task.wait(0.03)
+                elapsed += dt
+                if Config.WaitTenant and not hasTenant(target.Model) then
+                    State.LastResult = "Penyewa keluar -> pindah ke ada penyewa"
+                    cb.update()
+                    return false
+                end
+                aimAtTarget(aimPos)
+            end
             if not isScriptRunning then return false end
         end
+
+        -- Pastikan aim akurat tepat sebelum menembak remote
+        aimAtTarget(aimPos)
 
         -- Menyiapkan payload multi-format
         local payloadTable = {
@@ -3866,6 +4108,7 @@ local JamAjaibHub = (function()
         payloadTable[1] = target.Id
         payloadTable[2] = target.Model
 
+        lastAttemptTarget = target
         local ok, result = false, nil
 
         if typeof(AntiDetect) ~= "nil" and AntiDetect.cfg.Enabled then
@@ -3897,7 +4140,19 @@ local JamAjaibHub = (function()
         State.RecentShots[target.Id or target.Model] = os.clock()
 
         local isSuccess = ok and (result == true or (type(result) == "table" and result.ok ~= false) or result ~= false)
-        if isSuccess then
+
+        -- Cek apakah SERVER sendiri yang bilang ini "Bukan Rumah" (bukan cuma tebakan
+        -- client). Kalau ya, blacklist objek ini permanen supaya tidak pernah
+        -- dicoba tembak lagi dan pesan ini tidak terus berulang.
+        local serverMsg = string.lower(extractServerMessage(result))
+        local serverSaysNotHouse = serverMsg ~= "" and string.find(serverMsg, "bukan rumah", 1, true)
+
+        if serverSaysNotHouse then
+            blacklist[target.Model] = true
+            if target.Id then blacklist[target.Id] = true end
+            State.LastResult = "⛔ Bukan Rumah (dikonfirmasi server) - kosan ini diblacklist"
+            warn(string.format("[Jam Ajaib] Kosan %s dikonfirmasi BUKAN RUMAH oleh server, diblacklist.", tostring(target.Id)))
+        elseif isSuccess then
             State.SuccessCount += 1
             State.LastResult = "OK - Berhasil tembak!"
             print(string.format("[Jam Ajaib] SUKSES Tembak Kosan: %s (Lv %d)", tostring(target.Id), target.Level))
@@ -3907,8 +4162,77 @@ local JamAjaibHub = (function()
         end
 
         cb.update()
-        return isSuccess
+        return isSuccess and not serverSaysNotHouse
     end
+
+    -- ========================================================
+    -- BLOKIR NOTIFIKASI "BUKAN RUMAH" (ReplicatedStorage.NKSystem.Packages.Knit
+    -- .Services.MoneyService.RE.Notify) - ini remote TERPISAH dari hasil Tembak,
+    -- jadi harus di-handle sendiri di sini.
+    -- ========================================================
+    local function setupBukanRumahNotifBlocker()
+        local ok, notifyEvent = pcall(function()
+            local ns = ReplicatedStorage:WaitForChild("NKSystem", 5)
+            local pkgs = ns and ns:WaitForChild("Packages", 5)
+            local knit = pkgs and pkgs:WaitForChild("Knit", 5)
+            local services = knit and knit:WaitForChild("Services", 5)
+            local moneyService = services and services:WaitForChild("MoneyService", 5)
+            local re = moneyService and moneyService:WaitForChild("RE", 5)
+            return re and re:WaitForChild("Notify", 5)
+        end)
+
+        if not ok or not notifyEvent then
+            warn("[Jam Ajaib] Remote Notify (MoneyService) tidak ditemukan, blokir notif dilewati.")
+            return
+        end
+
+        -- Coba matikan listener ASLI milik game supaya notifikasi tidak tampil di layar.
+        -- Ini butuh fungsi getconnections dari executor. Kalau executor tidak mendukung,
+        -- notifikasi tetap akan tampil seperti biasa, tapi fitur blacklist otomatis di
+        -- bawah tetap berjalan normal (jadi kosan yang salah tetap tidak diulang-ulang).
+        local originalConns = nil
+        if typeof(getconnections) == "function" then
+            pcall(function()
+                originalConns = getconnections(notifyEvent.OnClientEvent)
+                for _, c in ipairs(originalConns) do
+                    pcall(function() c:Disable() end)
+                end
+            end)
+        end
+
+        notifyEvent.OnClientEvent:Connect(function(title, msg, kind, ...)
+            local extraArgs = { ... } -- tangkap varargs di sini (TIDAK BOLEH dipakai langsung di dalam pcall(function() end) di bawah)
+            local lt = string.lower(tostring(title or ""))
+            local isBukanRumah = string.find(lt, "bukan rumah", 1, true) ~= nil
+
+            if isBukanRumah then
+                -- Sinyal paling akurat: blacklist target yang baru saja dicoba
+                if lastAttemptTarget then
+                    blacklist[lastAttemptTarget.Model] = true
+                    if lastAttemptTarget.Id then blacklist[lastAttemptTarget.Id] = true end
+                    State.LastResult = "⛔ Bukan Rumah (notif server) - kosan diblacklist"
+                    cb.update()
+                end
+                return -- JANGAN diteruskan -> notifikasi tidak tampil ke layar
+            end
+
+            -- Notifikasi LAIN (misal "Uang bertambah") tetap diteruskan apa adanya
+            -- supaya fitur notifikasi normal di luar Jam Ajaib tidak ikut terblokir.
+            if originalConns then
+                for _, c in ipairs(originalConns) do
+                    pcall(function()
+                        if typeof(c.Fire) == "function" then
+                            c:Fire(title, msg, kind, table.unpack(extraArgs))
+                        elseif typeof(c.Function) == "function" then
+                            c.Function(title, msg, kind, table.unpack(extraArgs))
+                        end
+                    end)
+                end
+            end
+        end)
+    end
+
+    pcall(setupBukanRumahNotifBlocker)
 
     local function startWorker()
         if workerThread then return end
@@ -3917,63 +4241,48 @@ local JamAjaibHub = (function()
                 local targets = scanKosan()
                 cb.update()
 
-                -- Cek jumlah penyewa global jika fitur WaitTenant aktif
+                local skipCycle = false
                 if Config.WaitTenant and typeof(readTenantCount) == "function" then
                     local gCount = readTenantCount()
                     if gCount ~= nil and gCount <= 0 then
                         State.WaitingTenant = true
                         State.LastResult = "Menunggu penyewa... (0 Penyewa)"
                         cb.update()
-                        local waitTime = (typeof(AntiDetect) ~= "nil" and AntiDetect.cfg.Enabled)
-                            and AntiDetect.jitterDelay(Config.Interval or 1.5)
-                            or (Config.Interval or 1.5)
-                        task.wait(waitTime)
+                        skipCycle = true
                     end
                 end
 
-                local now = os.clock()
-                local activeTargetCount = 0
-
-                for _, t in ipairs(targets) do
-                    if not State.Running or not isScriptRunning then break end
-
-                    -- Cek apakah kosan memiliki penyewa jika WaitTenant aktif
-                    local allowShoot = true
-                    if Config.WaitTenant then
-                        allowShoot = hasTenant(t.Model)
+                if not skipCycle then
+                    -- Kumpulkan kosan yang ada penyewa (jika kosong, langsung pindah ke yang ada penyewa)
+                    local activeTargets = {}
+                    for _, t in ipairs(targets) do
+                        if not Config.WaitTenant or hasTenant(t.Model) then
+                            table.insert(activeTargets, t)
+                        end
                     end
 
-                    if allowShoot then
-                        activeTargetCount += 1
+                    if Config.WaitTenant and #activeTargets == 0 and #targets > 0 then
+                        State.WaitingTenant = true
+                        State.LastResult = "Semua kamar kosong. Menunggu penyewa..."
+                        cb.update()
+                    else
                         State.WaitingTenant = false
-                        local key = t.Id or t.Model
-                        local lastShot = State.RecentShots[key]
-                        if not lastShot or (now - lastShot >= Config.CooldownPerRoom) then
-                            -- Tembak jam ajaib ke kosan ini. shootTarget() bersifat SEKUENSIAL:
-                            -- equip -> (opsional) TP -> delay lempar -> InvokeServer (menunggu
-                            -- balasan server) baru fungsi ini lanjut, jadi kosan berikutnya
-                            -- pasti menunggu kosan sebelumnya selesai ditembak lebih dulu.
-                            shootTarget(t)
-
-                            -- Jeda tambahan SETELAH jam ajaib 1 selesai ditembak, sebelum
-                            -- lanjut menembak jam ajaib berikutnya.
-                            local delayTime = (typeof(AntiDetect) ~= "nil" and AntiDetect.cfg.Enabled)
-                                and AntiDetect.jitterDelay(Config.ShootDelay)
-                                or Config.ShootDelay
-                            if delayTime and delayTime > 0 then
-                                State.LastResult = string.format("Jeda %.2fs sebelum kosan berikutnya...", delayTime)
-                                cb.update()
-                                task.wait(delayTime)
-                                if not State.Running or not isScriptRunning then break end
+                        local now = os.clock()
+                        for _, t in ipairs(activeTargets) do
+                            if not State.Running or not isScriptRunning then break end
+                            local key = t.Id or t.Model
+                            local lastShot = State.RecentShots[key]
+                            if not lastShot or (now - lastShot >= Config.CooldownPerRoom) then
+                                local didShoot = shootTarget(t)
+                                if didShoot then
+                                    local delayTime = (typeof(AntiDetect) ~= "nil" and AntiDetect.cfg.Enabled)
+                                        and AntiDetect.jitterDelay(Config.ShootDelay)
+                                        or Config.ShootDelay
+                                    task.wait(delayTime)
+                                end
                             end
                         end
                     end
-                end
-
-                if Config.WaitTenant and activeTargetCount == 0 and #targets > 0 then
-                    State.WaitingTenant = true
-                    State.LastResult = "Semua kamar kosong. Menunggu penyewa..."
-                    cb.update()
                 end
 
                 local waitTime = (typeof(AntiDetect) ~= "nil" and AntiDetect.cfg.Enabled)
@@ -4000,6 +4309,7 @@ local JamAjaibHub = (function()
         Config = Config,
         State = State,
         cb = cb,
+        isNotHouse = isNotHouse,
         hasTenant = hasTenant,
         scanKosan = scanKosan,
         shootTarget = shootTarget,
@@ -4962,6 +5272,23 @@ end
 local IdInput     = createCyberInput("IdInput", "Contoh: UserID_RoomID", CleanState.CurrentKosanID, "ID KOSAN (USERID_ROOMID):", 6)
 local RadiusInput = createCyberInput("RadiusInput", "Jarak deteksi studs", CleanState.Radius, "RADIUS DETEKSI (STUDS):", 46)
 local LoopInput   = createCyberInput("LoopInput", "Delay loop detik", CleanState.LoopInterval, "LOOP INTERVAL (DETIK):", 86)
+
+-- Sisakan ruang di kotak ID Kosan untuk tombol Deteksi Otomatis di sisi kanan
+IdInput.Size = UDim2.new(1, -108, 0, 24)
+
+local DetectKosanBtn = Instance.new("TextButton")
+DetectKosanBtn.Name = "DetectKosanBtn"
+DetectKosanBtn.Size = UDim2.new(0, 80, 0, 24)
+DetectKosanBtn.Position = UDim2.new(1, -92, 0, 20)
+DetectKosanBtn.BackgroundColor3 = Color3.fromRGB(99, 102, 241)
+DetectKosanBtn.BorderSizePixel = 0
+DetectKosanBtn.Font = Enum.Font.GothamBold
+DetectKosanBtn.Text = "🔍 Deteksi"
+DetectKosanBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+DetectKosanBtn.TextSize = 9
+DetectKosanBtn.AutoButtonColor = false
+DetectKosanBtn.Parent = InputsCard
+Instance.new("UICorner", DetectKosanBtn).CornerRadius = UDim.new(0, 5)
 
 -- Card: Sampah Otomatis (Ambil + Buang) setelah rumah bersih
 do
@@ -6311,8 +6638,19 @@ local JamAjaibPage = (function()
     page.Visible = false
     page.Parent = ContentFrame
 
+    local scroll = Instance.new("ScrollingFrame")
+    scroll.Name = "JamScroll"
+    scroll.Size = UDim2.new(1, 0, 1, -48)
+    scroll.Position = UDim2.new(0, 0, 0, 0)
+    scroll.BackgroundTransparency = 1
+    scroll.BorderSizePixel = 0
+    scroll.ScrollBarThickness = 3
+    scroll.ScrollBarImageColor3 = Color3.fromRGB(80, 85, 110)
+    scroll.CanvasSize = UDim2.new(0, 0, 0, 374)
+    scroll.Parent = page
+
     -- Card 1: Status & Info
-    local statusCard = createModernCard(page, 46, 0)
+    local statusCard = createModernCard(scroll, 46, 0)
     local ico = Instance.new("TextLabel")
     ico.Size = UDim2.new(0, 24, 0, 24)
     ico.Position = UDim2.new(0, 12, 0.5, -12)
@@ -6363,7 +6701,7 @@ local JamAjaibPage = (function()
 
     -- Helper make toggle card
     local function makeToggleCard(posY, labelTxt, defaultVal, onToggle)
-        local card = createModernCard(page, 30, posY)
+        local card = createModernCard(scroll, 30, posY)
         local lbl = Instance.new("TextLabel")
         lbl.Size = UDim2.new(1, -90, 1, 0)
         lbl.Position = UDim2.new(0, 10, 0, 0)
@@ -6411,18 +6749,28 @@ local JamAjaibPage = (function()
         return Config.OwnKosanOnly
     end)
 
-    makeToggleCard(144, "🚀 Auto TP ke Depan Kosan", Config.AutoTP, function()
+    makeToggleCard(144, "🚫 Block Bukan Rumah", Config.BlockNonHouse, function()
+        Config.BlockNonHouse = not Config.BlockNonHouse
+        return Config.BlockNonHouse
+    end)
+
+    makeToggleCard(176, "🚀 Auto TP ke Depan Kosan", Config.AutoTP, function()
         Config.AutoTP = not Config.AutoTP
         return Config.AutoTP
     end)
 
-    makeToggleCard(176, "👥 Tunggu Ada Penyewa (Lewati Kosong)", Config.WaitTenant, function()
+    makeToggleCard(208, "🎯 Auto Arahkan ke Kosan (Akurat)", Config.AutoAim, function()
+        Config.AutoAim = not Config.AutoAim
+        return Config.AutoAim
+    end)
+
+    makeToggleCard(240, "👥 Kosong → Pindah ke Ada Penyewa", Config.WaitTenant, function()
         Config.WaitTenant = not Config.WaitTenant
         return Config.WaitTenant
     end)
 
-    -- Card 7: Setting Delay (Delay Tembak & Delay TP Settle)
-    local delayCard = createModernCard(page, 54, 208)
+    -- Card 8: Setting Delay (Delay Tembak, TP Settle, Delay Lempar)
+    local delayCard = createModernCard(scroll, 54, 272)
 
     -- Kolom Kiri: Delay Tembak
     local dShootTitle = Instance.new("TextLabel")
@@ -6430,7 +6778,7 @@ local JamAjaibPage = (function()
     dShootTitle.Position = UDim2.new(0, 8, 0, 4)
     dShootTitle.BackgroundTransparency = 1
     dShootTitle.Font = Enum.Font.GothamBold
-    dShootTitle.Text = "⏱️ JEDA KE KOSAN BERIKUTNYA"
+    dShootTitle.Text = "⏱️ ANTAR TEMBAK (DTK)"
     dShootTitle.TextColor3 = Color3.fromRGB(99, 102, 241)
     dShootTitle.TextSize = 8
     dShootTitle.TextXAlignment = Enum.TextXAlignment.Left
@@ -6502,7 +6850,7 @@ local JamAjaibPage = (function()
         shootInput.Text = string.format("%.2f", Config.ShootDelay)
     end))
 
-    -- Kolom Kanan: Delay TP Settle
+    -- Kolom Tengah: Delay TP Settle
     local dTpTitle = Instance.new("TextLabel")
     dTpTitle.Size = UDim2.new(1/3, -10, 0, 12)
     dTpTitle.Position = UDim2.new(1/3, 3, 0, 4)
@@ -6580,7 +6928,7 @@ local JamAjaibPage = (function()
         tpInput.Text = string.format("%.2f", Config.TpSettleDelay)
     end))
 
-    -- Kolom Ketiga: Delay Lempar (sebelum jam ajaib dilempar)
+    -- Kolom Kanan: Delay Lempar (sebelum jam ajaib dilempar)
     local dThrowTitle = Instance.new("TextLabel")
     dThrowTitle.Size = UDim2.new(1/3, -10, 0, 12)
     dThrowTitle.Position = UDim2.new(2/3, -2, 0, 4)
@@ -6658,8 +7006,8 @@ local JamAjaibPage = (function()
         throwInput.Text = string.format("%.2f", Config.ThrowDelay)
     end))
 
-    -- Card 8: Log Riwayat Terakhir
-    local resultCard = createModernCard(page, 40, 264)
+    -- Card 9: Log Riwayat Terakhir
+    local resultCard = createModernCard(scroll, 40, 328)
     local resTitle = Instance.new("TextLabel")
     resTitle.Size = UDim2.new(1, -24, 0, 11)
     resTitle.Position = UDim2.new(0, 10, 0, 2)
@@ -6937,6 +7285,24 @@ table.insert(Connections, IdInput.FocusLost:Connect(function()
     local o, r = parseKosanID(IdInput.Text)
     CleanState.KosanOwner, CleanState.RoomNumber = o, r
     CleanOwnerLabel.Text = string.format("Owner: %s | Room: %s", o, r)
+end))
+
+-- Tombol Deteksi Otomatis: cari kosan sendiri berdasarkan UserId, isi ID Kosan otomatis
+table.insert(Connections, DetectKosanBtn.Activated:Connect(function()
+    DetectKosanBtn.Text = "..."
+    local ok, id = applyDetectedKosan(true)
+    if ok then
+        IdInput.Text = id
+        CleanOwnerLabel.Text = string.format("Owner: %s | Room: %s", CleanState.KosanOwner, CleanState.RoomNumber)
+        DetectKosanBtn.Text = "✅ Ketemu"
+        TweenService:Create(DetectKosanBtn, TWEEN_FAST, { BackgroundColor3 = Color3.fromRGB(16, 185, 129) }):Play()
+    else
+        DetectKosanBtn.Text = "❌ Gagal"
+        TweenService:Create(DetectKosanBtn, TWEEN_FAST, { BackgroundColor3 = Color3.fromRGB(239, 68, 68) }):Play()
+    end
+    task.wait(1.4)
+    DetectKosanBtn.Text = "🔍 Deteksi"
+    TweenService:Create(DetectKosanBtn, TWEEN_FAST, { BackgroundColor3 = Color3.fromRGB(99, 102, 241) }):Play()
 end))
 
 table.insert(Connections, RadiusInput.FocusLost:Connect(function()
