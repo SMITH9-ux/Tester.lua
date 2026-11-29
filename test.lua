@@ -1,18 +1,4 @@
---[[
-    ╔═══════════════════════════════════════════════════════════════╗
-    ║                 ⚡ INDO-KOST ULTRA HUB v2.5 ⚡                 ║
-    ║                    👑 SMITH GANTENG 👑                        ║
-    ║       Modern Cyber Dark Edition - All-In-One Automation       ║
-    ║  - Auto Plant: Multi-Plot Selection + Auto TP ke Plot         ║
-    ║  - Auto Clean: Remote Signal + Auto Prompt + TP Jarak Jauh    ║
-    ║  - Anti-AFK: Cegah Kick Idle 20 Menit (Tombol Terpisah)       ║
-    ║  - Alur Clean: Bersih > Tunggu Sampah > Ambil > Buang         ║
-║  - Anti-Detect: Jitter TP + Random Delay + Rate Limit         ║
-    ║  - Kompatibel multi-executor (fallback otomatis)              ║
-    ║  - Auto Acc Penyewa + Spin Gratis saat 10 Penyewa (Terpisah)  ║
-    ║  - High-End Glassmorphism UI with UIGradient & Micro-Tweens   ║
-    ╚═══════════════════════════════════════════════════════════════╝
---]]
+
 
 -- SERVICES
 local Players = game:GetService("Players")
@@ -3667,7 +3653,37 @@ local JamAjaibHub = (function()
         TpSettleDelay   = 0.15,   -- detik jeda setelah teleport sebelum tembak
         ThrowDelay      = 0.50,   -- detik jeda TEPAT sebelum lempar/tembak jam ajaib (setelah equip & TP)
         CooldownPerRoom = 5.0,    -- detik jeda sebelum kosan yang sama ditembak lagi
+        SkipEmpty       = true,   -- lewati kosan yang dibalas server {ok=false, alasan="kosong"}
+        EmptyRetry      = 10.0,   -- detik sebelum kosan kosong dicoba ditembak lagi
     }
+
+    -- ====================================================
+    -- BLOKIR NOTIF "Bukan Rumah" (muncul saat Jam Ajaib kena bukan rumah kos)
+    -- Handler notif asli dibungkus: notif lain tetap tampil normal.
+    -- ====================================================
+    do
+        local BLOCKED_TITLES = { ["Bukan Rumah"] = true }
+        local okEv, NotifyEvent = pcall(function()
+            return ReplicatedStorage.NKSystem.Packages.Knit.Services.MoneyService.RE.Notify
+        end)
+        if okEv and NotifyEvent and typeof(getconnections) == "function" then
+            local okC, conns = pcall(getconnections, NotifyEvent.OnClientEvent)
+            if okC and type(conns) == "table" then
+                for _, c in ipairs(conns) do
+                    local fn = c.Function
+                    if type(fn) == "function" then
+                        pcall(function() c:Disable() end)
+                        NotifyEvent.OnClientEvent:Connect(function(title, ...)
+                            if BLOCKED_TITLES[title] then return end
+                            return fn(title, ...)
+                        end)
+                    end
+                end
+            end
+        else
+            warn("[Jam Ajaib] Executor tidak mendukung getconnections, blokir notif tidak aktif")
+        end
+    end
 
     local State = {
         Running       = false,
@@ -3679,6 +3695,8 @@ local JamAjaibHub = (function()
         LastTarget    = "-",
         LastResult    = "Idle",
         RecentShots   = {},      -- [kosanId / model] = os.clock()
+        EmptyUntil    = {},      -- [kosanId / model] = os.clock() batas dilewati (kosan kosong)
+        SkipCount     = 0,       -- jumlah kosan kosong yang dilewati
     }
 
     local cb = { update = function() end }
@@ -3952,6 +3970,19 @@ local JamAjaibHub = (function()
         return targets
     end
 
+    -- Balasan server untuk kosan tanpa penyewa: { ok = false, alasan = "kosong" }
+    local function isEmptyResult(r)
+        return type(r) == "table" and r.ok == false
+            and string.lower(tostring(r.alasan or "")) == "kosong"
+    end
+
+    -- Coba format payload lain hanya bila gagal BUKAN karena kosan kosong
+    local function needRetry(ok, r)
+        if not ok then return true end
+        if type(r) == "table" and r.ok == false and not isEmptyResult(r) then return true end
+        return false
+    end
+
     -- Eksekusi tembak ke 1 kosan target
     local function shootTarget(target)
         local rf = getJamRemote()
@@ -4000,33 +4031,44 @@ local JamAjaibHub = (function()
 
         if typeof(AntiDetect) ~= "nil" and AntiDetect.cfg.Enabled then
             ok, result = AntiDetect.safeInvoke(rf, target.Id or target.Model)
-            if not ok or (type(result) == "table" and result.ok == false) then
+            if needRetry(ok, result) then
                 ok, result = AntiDetect.safeInvoke(rf, payloadTable)
             end
-            if not ok or (type(result) == "table" and result.ok == false) then
+            if needRetry(ok, result) then
                 ok, result = AntiDetect.safeInvoke(rf, { target.Id })
             end
-            if not ok or (type(result) == "table" and result.ok == false) then
+            if needRetry(ok, result) then
                 ok, result = AntiDetect.safeInvoke(rf, target.Model)
             end
         else
             ok, result = pcall(function() return rf:InvokeServer(target.Id or target.Model) end)
-            if not ok or (type(result) == "table" and result.ok == false) then
+            if needRetry(ok, result) then
                 ok, result = pcall(function() return rf:InvokeServer(payloadTable) end)
             end
-            if not ok or (type(result) == "table" and result.ok == false) then
+            if needRetry(ok, result) then
                 ok, result = pcall(function() return rf:InvokeServer({ target.Id }) end)
             end
-            if not ok or (type(result) == "table" and result.ok == false) then
+            if needRetry(ok, result) then
                 ok, result = pcall(function() return rf:InvokeServer(target.Model) end)
             end
+        end
+
+        -- Kosan kosong: tandai & lewati sementara (tidak dihitung sebagai tembakan)
+        if Config.SkipEmpty and isEmptyResult(result) then
+            State.EmptyUntil[target.Id or target.Model] = os.clock() + Config.EmptyRetry
+            State.SkipCount += 1
+            State.LastTarget = string.format("%s (Lv %d)", tostring(target.Id), target.Level)
+            State.LastResult = "Kosong - dilewati: " .. tostring(target.Id)
+            print(string.format("[Jam Ajaib] Kosan %s kosong, dilewati", tostring(target.Id)))
+            cb.update()
+            return false
         end
 
         State.ShotCount += 1
         State.LastTarget = string.format("%s (Lv %d)", tostring(target.Id), target.Level)
         State.RecentShots[target.Id or target.Model] = os.clock()
 
-        local isSuccess = ok and (result == true or (type(result) == "table" and result.ok ~= false) or result ~= false)
+        local isSuccess = ok and result ~= false and not (type(result) == "table" and result.ok == false)
         if isSuccess then
             State.SuccessCount += 1
             State.LastResult = "OK - Berhasil tembak!"
@@ -4073,10 +4115,17 @@ local JamAjaibHub = (function()
                         allowShoot = hasTenant(t.Model)
                     end
 
+                    local key = t.Id or t.Model
+                    if allowShoot and Config.SkipEmpty then
+                        local emptyUntil = State.EmptyUntil[key]
+                        if emptyUntil and os.clock() < emptyUntil then
+                            allowShoot = false -- server bilang kosong, lewati dulu
+                        end
+                    end
+
                     if allowShoot then
                         activeTargetCount += 1
                         State.WaitingTenant = false
-                        local key = t.Id or t.Model
                         local lastShot = State.RecentShots[key]
                         if not lastShot or (now - lastShot >= Config.CooldownPerRoom) then
                             -- Tembak jam ajaib ke kosan ini. shootTarget() bersifat SEKUENSIAL:
