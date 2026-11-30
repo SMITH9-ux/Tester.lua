@@ -1,18 +1,4 @@
---[[
-    ╔═══════════════════════════════════════════════════════════════╗
-    ║                 ⚡ INDO-KOST ULTRA HUB v2.5 ⚡                 ║
-    ║                    👑 SMITH GANTENG 👑                        ║
-    ║       Modern Cyber Dark Edition - All-In-One Automation       ║
-    ║  - Auto Plant: Multi-Plot Selection + Auto TP ke Plot         ║
-    ║  - Auto Clean: Remote Signal + Auto Prompt + TP Jarak Jauh    ║
-    ║  - Anti-AFK: Cegah Kick Idle 20 Menit (Tombol Terpisah)       ║
-    ║  - Alur Clean: Bersih > Tunggu Sampah > Ambil > Buang         ║
-║  - Anti-Detect: Jitter TP + Random Delay + Rate Limit         ║
-    ║  - Kompatibel multi-executor (fallback otomatis)              ║
-    ║  - Auto Acc Penyewa + Spin Gratis saat 10 Penyewa (Terpisah)  ║
-    ║  - High-End Glassmorphism UI with UIGradient & Micro-Tweens   ║
-    ╚═══════════════════════════════════════════════════════════════╝
---]]
+
 
 -- SERVICES
 local Players = game:GetService("Players")
@@ -4251,6 +4237,10 @@ local KadoSantaHub = (function()
         RetryCooldown  = 0.6,   -- jeda ambil ulang kado yang sama bila belum hilang (detik)
         WatchWorkspace = true,  -- deteksi langsung kado baru yang muncul di Workspace
         Debug          = true,  -- print argumen event & remote ke console (F9)
+        AutoReturn     = true,  -- balik otomatis ke posisi semula setelah selesai ambil kado
+        ReturnDelay    = 1.0,   -- jeda setelah SEMUA kado habis sebelum balik (detik)
+        ExpectedCount  = 6,     -- jumlah kado per gelombang (Kado_1 .. Kado_6)
+        ReturnTimeout  = 15,    -- bila tidak ada kado lagi selama ini (detik), balik walau belum 6 habis
     }
 
     local State = {
@@ -4260,6 +4250,10 @@ local KadoSantaHub = (function()
         DetectedCount = 0,
         TakenCount    = 0,
         LastKado      = "-",
+        Done          = {},    -- [nomorKado] = true (kado yang sudah habis/diambil di gelombang ini)
+        Tracked       = {},    -- [nomorKado] = objek kado yang sedang dipantau
+        SessionTaken  = 0,     -- jumlah event KadoDiambil di gelombang ini
+        ReturnCFrame  = nil,   -- posisi sebelum TP pertama ke kado (tujuan auto balik)
         LastHintPos   = nil,   -- posisi dari argumen event (bila ada) untuk memancing streaming
         LastStatus    = "Idle. Menunggu kado jatuh dari Santa...",
     }
@@ -4429,6 +4423,31 @@ local KadoSantaHub = (function()
         end
     end
 
+    local function kadoNum(name)
+        local n = tostring(name):match("%d+")
+        return n and tonumber(n) or nil
+    end
+
+    local function markDone(name)
+        local n = kadoNum(name)
+        if n then
+            State.Done[n] = true
+            State.Tracked[n] = nil
+        end
+    end
+
+    local function countDone()
+        local c = 0
+        for _ in pairs(State.Done) do c += 1 end
+        return math.max(c, State.SessionTaken)
+    end
+
+    local function resetSession()
+        State.Done = {}
+        State.Tracked = {}
+        State.SessionTaken = 0
+    end
+
     local function enqueue(name)
         if not State.ActiveQueue[name] then
             State.DetectedCount += 1
@@ -4473,7 +4492,9 @@ local KadoSantaHub = (function()
                     for _, n in ipairs(names) do
                         State.ActiveQueue[n] = nil
                         State.QueuedAt[n] = nil
+                        markDone(n)
                     end
+                    State.SessionTaken += 1
                     State.TakenCount += 1
                     State.LastStatus = (#names > 0)
                         and ("Kado diambil: " .. table.concat(names, ", "))
@@ -4524,6 +4545,36 @@ local KadoSantaHub = (function()
         if watchConn then watchConn:Disconnect() watchConn = nil end
     end
 
+    local function getHRP()
+        local char = LocalPlayer.Character
+        return char and char:FindFirstChild("HumanoidRootPart")
+    end
+
+    -- Simpan posisi asal sekali (sebelum TP pertama ke kado)
+    local function saveOrigin()
+        if not Config.AutoReturn or State.ReturnCFrame then return end
+        local hrp = getHRP()
+        if hrp then State.ReturnCFrame = hrp.CFrame end
+    end
+
+    -- Balik ke posisi asal lalu hapus penanda
+    local function returnToOrigin()
+        local cf = State.ReturnCFrame
+        if not cf then return end
+        State.ReturnCFrame = nil
+        resetSession()
+        local hrp = getHRP()
+        if not hrp then return end
+        pcall(function()
+            hrp.AssemblyLinearVelocity = Vector3.zero
+            hrp.AssemblyAngularVelocity = Vector3.zero
+            hrp.CFrame = cf
+        end)
+        State.LastStatus = "Selesai ambil kado, balik ke posisi semula."
+        dbg(State.LastStatus)
+        cb.update()
+    end
+
     local function startWorker()
         State.Running = true
         task.spawn(function() pcall(connectEvents) end) -- jangan blok UI bila path remote lambat
@@ -4532,6 +4583,7 @@ local KadoSantaHub = (function()
         workerThread = task.spawn(function()
             local lastRetry = os.clock()
             local lastHintTp = 0
+            local lastActivity = os.clock()
             while State.Running and isScriptRunning do
                 local foundAny, waitingAny = false, false
                 local now = os.clock()
@@ -4546,6 +4598,8 @@ local KadoSantaHub = (function()
                 local function handle(obj, pos, label)
                     foundAny = true
                     State.LastKado = label
+                    local num = kadoNum(obj.Name) or kadoNum(label)
+                    if num and not State.Done[num] then State.Tracked[num] = obj end
                     if not hasLanded(obj, pos) then
                         waitingAny = true
                         State.LastStatus = "Menunggu " .. label .. " selesai jatuh..."
@@ -4558,6 +4612,8 @@ local KadoSantaHub = (function()
                     if t then t.nextTry = n + Config.RetryCooldown end
                     State.LastStatus = "Mendarat! TP ke " .. label .. "..."
                     cb.update()
+                    saveOrigin()
+                    lastActivity = os.clock()
                     safeTeleport(pos)
                     task.wait(Config.TpSettleDelay)
                     interactKado(obj)
@@ -4572,11 +4628,13 @@ local KadoSantaHub = (function()
                         if not obj.Parent then
                             State.ActiveQueue[kadoName] = nil
                             State.QueuedAt[kadoName] = nil
+                            markDone(kadoName)
                         end
                     elseif now - (State.QueuedAt[kadoName] or now) > Config.QueueGrace then
                         -- Sudah lama tidak muncul di Workspace -> buang dari antrean
                         State.ActiveQueue[kadoName] = nil
                         State.QueuedAt[kadoName] = nil
+                        markDone(kadoName)
                     else
                         -- Event sudah datang tapi objek belum ada di client (replikasi/streaming)
                         waitingAny = true
@@ -4597,6 +4655,32 @@ local KadoSantaHub = (function()
                     end
                 end
 
+                -- Auto balik: tidak ada kado tersisa & sudah diam selama ReturnDelay
+                -- Kado yang objeknya sudah hilang dari Workspace = habis
+                for num, tobj in pairs(State.Tracked) do
+                    if not tobj.Parent then
+                        State.Done[num] = true
+                        State.Tracked[num] = nil
+                    end
+                end
+
+                if State.ReturnCFrame then
+                    local busy = foundAny or waitingAny or next(State.ActiveQueue) ~= nil
+                    if busy then
+                        lastActivity = os.clock()
+                    else
+                        local idle = os.clock() - lastActivity
+                        local done = countDone()
+                        if done >= Config.ExpectedCount then
+                            if idle >= Config.ReturnDelay then returnToOrigin() end
+                        else
+                            State.LastStatus = string.format("Kado habis %d/%d, menunggu sisanya jatuh...", done, Config.ExpectedCount)
+                            cb.update()
+                            if idle >= Config.ReturnTimeout then returnToOrigin() end
+                        end
+                    end
+                end
+
                 task.wait(waitingAny and Config.LandPollInterval or Config.LoopInterval)
             end
             workerThread = nil
@@ -4611,6 +4695,9 @@ local KadoSantaHub = (function()
         end
         stopWatcher()
         resetLandTrack()
+        if Config.AutoReturn then pcall(returnToOrigin) end
+        State.ReturnCFrame = nil
+        resetSession()
         State.LastStatus = "Stopped"
         cb.update()
     end
@@ -7524,8 +7611,14 @@ local KadoSantaPage = (function()
         return Config.WaitLanding
     end)
 
+    makeToggleCard(192, "↩ Auto Balik ke Posisi Semula", Config.AutoReturn, function()
+        Config.AutoReturn = not Config.AutoReturn
+        if not Config.AutoReturn then State.ReturnCFrame = nil end
+        return Config.AutoReturn
+    end)
+
     -- Card Log Status
-    local logCard = createModernCard(page, 62, 192)
+    local logCard = createModernCard(page, 62, 238)
     local logTitle = Instance.new("TextLabel")
     logTitle.Size = UDim2.new(1, -24, 0, 14)
     logTitle.Position = UDim2.new(0, 12, 0, 6)
