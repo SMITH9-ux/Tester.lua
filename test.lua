@@ -1,18 +1,4 @@
---[[
-    ╔═══════════════════════════════════════════════════════════════╗
-    ║                 ⚡ INDO-KOST ULTRA HUB v2.5 ⚡                 ║
-    ║                    👑 SMITH GANTENG 👑                        ║
-    ║       Modern Cyber Dark Edition - All-In-One Automation       ║
-    ║  - Auto Plant: Multi-Plot Selection + Auto TP ke Plot         ║
-    ║  - Auto Clean: Remote Signal + Auto Prompt + TP Jarak Jauh    ║
-    ║  - Anti-AFK: Cegah Kick Idle 20 Menit (Tombol Terpisah)       ║
-    ║  - Alur Clean: Bersih > Tunggu Sampah > Ambil > Buang         ║
-║  - Anti-Detect: Jitter TP + Random Delay + Rate Limit         ║
-    ║  - Kompatibel multi-executor (fallback otomatis)              ║
-    ║  - Auto Acc Penyewa + Spin Gratis saat 10 Penyewa (Terpisah)  ║
-    ║  - High-End Glassmorphism UI with UIGradient & Micro-Tweens   ║
-    ╚═══════════════════════════════════════════════════════════════╝
---]]
+
 
 -- SERVICES
 local Players = game:GetService("Players")
@@ -307,14 +293,8 @@ local Loader = (function()
 
     -- Loop animasi
     local t0 = os.clock()
-    local animAccumulator = 0
     conn = RunService.Heartbeat:Connect(function(dt)
         if L.destroyed then return end
-        animAccumulator += dt
-        -- Animasi loader tidak perlu diperbarui 60-240 kali/detik.
-        if animAccumulator < (1 / 30) then return end
-        dt = animAccumulator
-        animAccumulator = 0
         local t = os.clock() - t0
 
         spinGrad.Rotation = (t * 320) % 360
@@ -436,91 +416,6 @@ Loader.step(0.08, "Memulai IndoKost Hub...", 0.4)
 -- ========================================================
 local isScriptRunning = true
 local Connections = {}
-
--- ========================================================
--- PERFORMANCE MODE (OPTIMASI VISUAL LOKAL)
--- Mengurangi efek visual berat tanpa mengubah data/server game.
--- Catatan: tidak dapat menaikkan FPS melebihi kemampuan perangkat.
--- ========================================================
-local PerformanceMode = {
-    Enabled = false,
-    Saved = {},
-    DescendantConnection = nil,
-}
-
-local function saveAndSet(instance, property, value)
-    local ok, current = pcall(function() return instance[property] end)
-    if not ok then return end
-
-    local bucket = PerformanceMode.Saved[instance]
-    if not bucket then
-        bucket = {}
-        PerformanceMode.Saved[instance] = bucket
-    end
-
-    if bucket[property] == nil then
-        bucket[property] = current
-    end
-    pcall(function() instance[property] = value end)
-end
-
-local function optimizeVisualInstance(instance)
-    if not PerformanceMode.Enabled then return end
-
-    if instance:IsA("PostEffect") then
-        saveAndSet(instance, "Enabled", false)
-    elseif instance:IsA("ParticleEmitter") or instance:IsA("Trail")
-        or instance:IsA("Beam") or instance:IsA("Smoke")
-        or instance:IsA("Fire") or instance:IsA("Sparkles") then
-        saveAndSet(instance, "Enabled", false)
-    elseif instance:IsA("BasePart") then
-        saveAndSet(instance, "CastShadow", false)
-    elseif instance:IsA("Light") then
-        saveAndSet(instance, "Shadows", false)
-    end
-end
-
-local function setPerformanceMode(enabled)
-    enabled = enabled == true
-    if PerformanceMode.Enabled == enabled then return end
-    PerformanceMode.Enabled = enabled
-
-    local Lighting = game:GetService("Lighting")
-    local Terrain = Workspace:FindFirstChildOfClass("Terrain")
-
-    if enabled then
-        -- Simpan lalu ubah pengaturan visual yang aman untuk dipulihkan.
-        saveAndSet(Lighting, "GlobalShadows", false)
-        saveAndSet(Lighting, "EnvironmentDiffuseScale", 0)
-        saveAndSet(Lighting, "EnvironmentSpecularScale", 0)
-        if Terrain then saveAndSet(Terrain, "Decoration", false) end
-
-        for _, instance in ipairs(game:GetDescendants()) do
-            optimizeVisualInstance(instance)
-        end
-
-        if PerformanceMode.DescendantConnection then
-            PerformanceMode.DescendantConnection:Disconnect()
-        end
-        PerformanceMode.DescendantConnection = game.DescendantAdded:Connect(optimizeVisualInstance)
-        print("[IndoKost] Performance Mode AKTIF - efek visual lokal dikurangi.")
-    else
-        if PerformanceMode.DescendantConnection then
-            PerformanceMode.DescendantConnection:Disconnect()
-            PerformanceMode.DescendantConnection = nil
-        end
-
-        for instance, properties in pairs(PerformanceMode.Saved) do
-            if instance and instance.Parent then
-                for property, originalValue in pairs(properties) do
-                    pcall(function() instance[property] = originalValue end)
-                end
-            end
-        end
-        table.clear(PerformanceMode.Saved)
-        print("[IndoKost] Performance Mode NONAKTIF - pengaturan visual dipulihkan.")
-    end
-end
 
 -- 1. Auto Plant Configuration
 local PlantConfig = {
@@ -932,20 +827,9 @@ local function fireCleanSignal(targetId)
     end
 end
 
-local _dirtScanAt, _dirtScanResult = 0, nil
 local function findNearestDirt()
-    -- Batasi pemindaian Workspace; loop Auto Clean bisa berjalan jauh lebih cepat.
-    local now = os.clock()
-    if now - _dirtScanAt < 0.25 then
-        if _dirtScanResult and _dirtScanResult.Parent then return _dirtScanResult end
-        if _dirtScanResult == false then return nil end
-    end
-
     local char = LocalPlayer.Character
-    if not char or not char:FindFirstChild("HumanoidRootPart") then
-        _dirtScanAt, _dirtScanResult = now, false
-        return nil
-    end
+    if not char or not char:FindFirstChild("HumanoidRootPart") then return nil end
     local rootPos = char.HumanoidRootPart.Position
 
     local nearest, minDist = nil, CleanState.Radius
@@ -960,7 +844,6 @@ local function findNearestDirt()
             end
         end
     end
-    _dirtScanAt, _dirtScanResult = now, nearest or false
     return nearest
 end
 
@@ -1098,24 +981,10 @@ local function logBinChoice(prompt, owned)
     end
 end
 
-local _trashPromptCache = {
-    [true] = { at = 0, value = nil },
-    [false] = { at = 0, value = nil },
-}
 local function findNearestTrashPrompt(isDispose)
-    local now = os.clock()
-    local cache = _trashPromptCache[isDispose == true]
-    if cache and now - cache.at < 0.4 then
-        if cache.value and cache.value.Parent and cache.value.Enabled then return cache.value end
-        if cache.value == false then return nil end
-    end
-
     local char = LocalPlayer.Character
     local hrp = char and char:FindFirstChild("HumanoidRootPart")
-    if not hrp then
-        cache.at, cache.value = now, false
-        return nil
-    end
+    if not hrp then return nil end
 
     local ownOnly = isDispose and TrashConfig.OwnBinOnly
     local tokens = ownOnly and ownerTokens() or nil
@@ -1165,10 +1034,8 @@ local function findNearestTrashPrompt(isDispose)
     if ownOnly then
         local chosen = best or fb
         logBinChoice(chosen, best ~= nil)
-        cache.at, cache.value = now, chosen or false
         return chosen
     end
-    cache.at, cache.value = now, best or false
     return best
 end
 
@@ -4353,23 +4220,33 @@ end)()
 -- ========================================================
 -- AUTO TP KADO JATUH SANTA (KadoSantaService)
 -- Deteksi event KadoJatuh (Kado_1 .. Kado_6) & KadoDiambil
+-- Menunggu kado benar-benar turun / mendarat ke jalan sebelum TP & ambil
 -- ========================================================
 local KadoSantaHub = (function()
     local Config = {
-        FallbackScan  = true,  -- scan Workspace bila kado sudah jatuh sebelum script aktif
-        AutoPrompt    = true,  -- otomatis trigger ProximityPrompt / TouchInterest di kado
-        TpSettleDelay = 0.12,  -- jeda singkat setelah TP ke kado (detik)
-        LoopInterval  = 0.25,  -- jeda antar pengecekan kado (detik)
-        DefaultNames  = { "Kado_1", "Kado_2", "Kado_3", "Kado_4", "Kado_5", "Kado_6" },
+        FallbackScan     = true,  -- scan Workspace bila kado sudah jatuh sebelum script aktif
+        AutoPrompt       = true,  -- otomatis trigger ProximityPrompt / TouchInterest di kado
+        AutoReturn       = true,  -- otomatis balik ke posisi semula setelah semua kado habis diambil
+        WaitLanded       = true,  -- tunggu kado turun/mendarat di jalan sebelum TP & ambil
+        LandedVelMax     = 1.2,   -- batas kecepatan jatuh (studs/s) agar dianggap sudah berhenti di jalan
+        LandedPosEps     = 0.15,  -- selisih posisi minimum antar cek agar dianggap diam di jalan
+        LandedStableTime = 0.25,  -- durasi posisi stabil (detik) sebelum dianggap benar-benar mendarat
+        LandedMaxWait    = 12.0,  -- batas waktu maksimal menunggu satu kado turun ke jalan (detik)
+        TpSettleDelay    = 0.12,  -- jeda singkat setelah TP ke kado (detik)
+        ReturnDelay      = 0.20,  -- jeda singkat sebelum TP balik ke tempat awal (detik)
+        LoopInterval     = 0.20,  -- jeda antar pengecekan kado (detik)
+        DefaultNames     = { "Kado_1", "Kado_2", "Kado_3", "Kado_4", "Kado_5", "Kado_6" },
     }
 
     local State = {
         Running       = false,
         ActiveQueue   = {},    -- [namaKado] = true (kado yang sedang jatuh)
+        TrackData     = {},    -- [obj] = { lastPos, stableSince, firstSeen }
         DetectedCount = 0,
         TakenCount    = 0,
         LastKado      = "-",
         LastStatus    = "Idle. Menunggu kado jatuh dari Santa...",
+        SavedOrigin   = nil,   -- CFrame posisi awal sebelum berangkat ngambil kado
     }
 
     local cb = { update = function() end }
@@ -4402,16 +4279,85 @@ local KadoSantaHub = (function()
         end
     end
 
+    local function getObjPart(obj)
+        if obj:IsA("BasePart") then
+            return obj
+        elseif obj:IsA("Model") then
+            return obj.PrimaryPart or obj:FindFirstChildWhichIsA("BasePart", true)
+        end
+        return nil
+    end
+
     local function getObjPos(obj)
         if obj:IsA("BasePart") then
             return obj.Position
         elseif obj:IsA("Model") then
             local ok, cf = pcall(function() return obj:GetPivot() end)
             if ok and cf then return cf.Position end
-            local part = obj.PrimaryPart or obj:FindFirstChildWhichIsA("BasePart", true)
+            local part = getObjPart(obj)
             if part then return part.Position end
         end
         return nil
+    end
+
+    -- Cek apakah kado sudah turun ke jalan (menyentuh tanah/jalan & tidak lagi melayang jatuh)
+    local function isKadoOnRoad(obj, pos)
+        if not Config.WaitLanded then
+            return true
+        end
+
+        local now = os.clock()
+        local td = State.TrackData[obj]
+        if not td then
+            td = { lastPos = pos, stableSince = nil, firstSeen = now }
+            State.TrackData[obj] = td
+        end
+
+        -- Pengaman timeout jika kado tersangkut di atas bangunan/pohon
+        if (now - td.firstSeen) >= Config.LandedMaxWait then
+            return true
+        end
+
+        local part = getObjPart(obj)
+        local velMag = 0
+        if part then
+            pcall(function()
+                velMag = part.AssemblyLinearVelocity.Magnitude
+            end)
+        end
+
+        local moved = (pos - td.lastPos).Magnitude
+        td.lastPos = pos
+
+        -- Cek raycast ke bawah dari posisi kado untuk memastikan ada permukaan jalan/tanah di bawahnya
+        local closeToGround = true
+        if part then
+            local params = RaycastParams.new()
+            params.FilterType = Enum.RaycastFilterType.Exclude
+            local ignore = { obj }
+            if LocalPlayer.Character then
+                table.insert(ignore, LocalPlayer.Character)
+            end
+            params.FilterDescendantsInstances = ignore
+
+            local halfY = (part.Size and part.Size.Y * 0.5) or 1.5
+            local ray = Workspace:Raycast(pos, Vector3.new(0, -(halfY + 2.5), 0), params)
+            closeToGround = (ray ~= nil)
+        end
+
+        local isStill = (velMag <= Config.LandedVelMax) and (moved <= Config.LandedPosEps) and closeToGround
+        if isStill then
+            if not td.stableSince then
+                td.stableSince = now
+            end
+            if (now - td.stableSince) >= Config.LandedStableTime then
+                return true
+            end
+        else
+            td.stableSince = nil
+        end
+
+        return false
     end
 
     local function findKadoInWorkspace(targetName)
@@ -4444,7 +4390,7 @@ local KadoSantaHub = (function()
             local char = LocalPlayer.Character
             local hrp = char and char:FindFirstChild("HumanoidRootPart")
             if hrp then
-                local part = obj:IsA("BasePart") and obj or obj:FindFirstChildWhichIsA("BasePart", true)
+                local part = getObjPart(obj)
                 if part then
                     pcall(function()
                         firetouchinterest(hrp, part, 0)
@@ -4504,12 +4450,58 @@ local KadoSantaHub = (function()
         end
     end
 
+    local function saveOriginIfNeeded()
+        if not State.SavedOrigin then
+            local char = LocalPlayer.Character
+            local hrp = char and char:FindFirstChild("HumanoidRootPart")
+            if hrp then
+                State.SavedOrigin = hrp.CFrame
+            end
+        end
+    end
+
+    local function returnToOriginIfNeeded()
+        if not State.SavedOrigin then return end
+        local originCF = State.SavedOrigin
+        State.SavedOrigin = nil
+
+        if Config.AutoReturn then
+            State.LastStatus = "Kado habis! Balik ke posisi semula..."
+            cb.update()
+            task.wait(Config.ReturnDelay)
+
+            local char = LocalPlayer.Character
+            local hrp = char and char:FindFirstChild("HumanoidRootPart")
+            if hrp then
+                pcall(function()
+                    hrp.AssemblyLinearVelocity = Vector3.zero
+                    hrp.AssemblyAngularVelocity = Vector3.zero
+                end)
+                hrp.CFrame = originCF
+            else
+                safeTeleport(originCF.Position)
+            end
+            State.LastStatus = "Sudah balik ke tempat semula. Menunggu kado..."
+            cb.update()
+        end
+    end
+
+    local function cleanupTrackData()
+        for obj, _ in pairs(State.TrackData) do
+            if not obj or not obj.Parent then
+                State.TrackData[obj] = nil
+            end
+        end
+    end
+
     local function startWorker()
         connectEvents()
         if workerThread then return end
         workerThread = task.spawn(function()
             while State.Running and isScriptRunning do
+                cleanupTrackData()
                 local foundAny = false
+                local waitingAir = false
 
                 -- 1. Prioritas kado dari event KadoJatuh
                 for kadoName, _ in pairs(State.ActiveQueue) do
@@ -4517,16 +4509,24 @@ local KadoSantaHub = (function()
                     local obj, pos = findKadoInWorkspace(kadoName)
                     if obj and pos then
                         foundAny = true
-                        State.LastKado = kadoName
-                        State.LastStatus = "TP ke " .. kadoName .. "..."
-                        cb.update()
+                        if isKadoOnRoad(obj, pos) then
+                            saveOriginIfNeeded()
+                            State.LastKado = kadoName
+                            State.LastStatus = "TP ke " .. kadoName .. " (sudah di jalan)..."
+                            cb.update()
 
-                        safeTeleport(pos)
-                        task.wait(Config.TpSettleDelay)
-                        interactKado(obj)
+                            safeTeleport(pos)
+                            task.wait(Config.TpSettleDelay)
+                            interactKado(obj)
 
-                        if not obj.Parent then
-                            State.ActiveQueue[kadoName] = nil
+                            if not obj.Parent then
+                                State.ActiveQueue[kadoName] = nil
+                                State.TrackData[obj] = nil
+                            end
+                        else
+                            waitingAir = true
+                            State.LastStatus = "Menunggu " .. kadoName .. " turun ke jalan..."
+                            cb.update()
                         end
                     else
                         -- Kado sudah hilang dari workspace
@@ -4541,15 +4541,31 @@ local KadoSantaHub = (function()
                         local obj, pos = findKadoInWorkspace(kadoName)
                         if obj and pos then
                             foundAny = true
-                            State.LastKado = kadoName
-                            State.LastStatus = "Scan TP ke " .. kadoName .. "..."
-                            cb.update()
+                            if isKadoOnRoad(obj, pos) then
+                                saveOriginIfNeeded()
+                                State.LastKado = kadoName
+                                State.LastStatus = "Scan TP ke " .. kadoName .. " (sudah di jalan)..."
+                                cb.update()
 
-                            safeTeleport(pos)
-                            task.wait(Config.TpSettleDelay)
-                            interactKado(obj)
+                                safeTeleport(pos)
+                                task.wait(Config.TpSettleDelay)
+                                interactKado(obj)
+
+                                if not obj.Parent then
+                                    State.TrackData[obj] = nil
+                                end
+                            else
+                                waitingAir = true
+                                State.LastStatus = "Menunggu " .. kadoName .. " turun ke jalan..."
+                                cb.update()
+                            end
                         end
                     end
+                end
+
+                -- 3. Jika sudah tidak ada kado tersisa dan sebelumnya sempat TP, balik ke tempat awal
+                if not foundAny and not waitingAir and State.SavedOrigin and next(State.ActiveQueue) == nil then
+                    returnToOriginIfNeeded()
                 end
 
                 task.wait(Config.LoopInterval)
@@ -4560,6 +4576,8 @@ local KadoSantaHub = (function()
 
     local function stopWorker()
         State.Running = false
+        State.SavedOrigin = nil
+        table.clear(State.TrackData)
         if workerThread then
             task.cancel(workerThread)
             workerThread = nil
@@ -7471,13 +7489,23 @@ local KadoSantaPage = (function()
         return Config.FallbackScan
     end)
 
-    makeToggleCard(100, "⚡ Auto Ambil / Trigger Prompt", Config.AutoPrompt, function()
+    makeToggleCard(100, "🪂 Tunggu Kado Turun ke Jalan Baru Ambil", Config.WaitLanded, function()
+        Config.WaitLanded = not Config.WaitLanded
+        return Config.WaitLanded
+    end)
+
+    makeToggleCard(146, "⚡ Auto Ambil / Trigger Prompt", Config.AutoPrompt, function()
         Config.AutoPrompt = not Config.AutoPrompt
         return Config.AutoPrompt
     end)
 
+    makeToggleCard(192, "↩️ Auto Balik ke Tempat Awal (Kado Habis)", Config.AutoReturn, function()
+        Config.AutoReturn = not Config.AutoReturn
+        return Config.AutoReturn
+    end)
+
     -- Card Log Status
-    local logCard = createModernCard(page, 62, 146)
+    local logCard = createModernCard(page, 62, 238)
     local logTitle = Instance.new("TextLabel")
     logTitle.Size = UDim2.new(1, -24, 0, 14)
     logTitle.Position = UDim2.new(0, 12, 0, 6)
@@ -7561,7 +7589,7 @@ FooterStroke.Color = Color3.fromRGB(100, 15, 25)
 FooterStroke.Thickness = 1
 
 local FooterLabel = Instance.new("TextLabel")
-FooterLabel.Size = UDim2.new(1, -245, 1, 0)
+FooterLabel.Size = UDim2.new(1, -120, 1, 0)
 FooterLabel.BackgroundTransparency = 1
 FooterLabel.Font = Enum.Font.GothamBold
 FooterLabel.Text = "⚔ 呪術廻戦  •  smith ganteng  •  呪術廻戦 ⚔"
@@ -7581,27 +7609,6 @@ StatsLabel.TextColor3 = Color3.fromRGB(220, 160, 50)
 StatsLabel.TextSize = 9
 StatsLabel.TextXAlignment = Enum.TextXAlignment.Right
 StatsLabel.Parent = Footer
-
-local PerfToggleBtn = Instance.new("TextButton")
-PerfToggleBtn.Name = "PerformanceModeToggle"
-PerfToggleBtn.Size = UDim2.new(0, 108, 1, -4)
-PerfToggleBtn.Position = UDim2.new(1, -232, 0, 2)
-PerfToggleBtn.BackgroundColor3 = Color3.fromRGB(35, 38, 48)
-PerfToggleBtn.BorderSizePixel = 0
-PerfToggleBtn.Font = Enum.Font.GothamBold
-PerfToggleBtn.Text = "⚡ FPS BOOST: OFF"
-PerfToggleBtn.TextColor3 = Color3.fromRGB(220, 220, 235)
-PerfToggleBtn.TextSize = 8
-PerfToggleBtn.AutoButtonColor = true
-PerfToggleBtn.Parent = Footer
-Instance.new("UICorner", PerfToggleBtn).CornerRadius = UDim.new(0, 5)
-
-table.insert(Connections, PerfToggleBtn.Activated:Connect(function()
-    setPerformanceMode(not PerformanceMode.Enabled)
-    PerfToggleBtn.Text = PerformanceMode.Enabled and "⚡ FPS BOOST: ON" or "⚡ FPS BOOST: OFF"
-    PerfToggleBtn.BackgroundColor3 = PerformanceMode.Enabled
-        and Color3.fromRGB(20, 90, 65) or Color3.fromRGB(35, 38, 48)
-end))
 
 do
     local RunService = game:GetService("RunService")
@@ -7952,9 +7959,6 @@ end
 -- Close & Complete Cleanup
 local function shutdown()
     isScriptRunning = false
-    if PerformanceMode and PerformanceMode.Enabled then
-        pcall(function() setPerformanceMode(false) end)
-    end
     pcall(stopPlantingLoop)
     pcall(stopCleaningLoop)
     pcall(stopTenantWorker)
