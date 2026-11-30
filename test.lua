@@ -3420,6 +3420,7 @@ Loader.step(0.82, "Memuat Ternak & Blindbox...")
 -- ========================================================
 local BlindboxHub = (function()
     local GachaConfig = {
+        SpinMode = "MONEY",      -- "MONEY" (SpinX10WithMoney) | "GOLD" (SpinX10Natal)
         ClaimDelay = 0.20,       -- jeda membuka tiap box (detik)
         CycleCooldown = 2.0      -- jeda istirahat sebelum putaran 10x berikutnya
     }
@@ -3438,6 +3439,7 @@ local BlindboxHub = (function()
 
     -- REMOTE RETRIEVAL
     local spinMoneyRF = nil
+    local spinGoldRF = nil
     local claimRF = nil
 
     local function getGachaRemote(name)
@@ -3500,6 +3502,24 @@ local BlindboxHub = (function()
         return ok, res
     end
 
+    local function doSpinWithGold()
+        if not spinGoldRF or not spinGoldRF.Parent then
+            spinGoldRF = getGachaRemote("SpinX10Natal")
+        end
+        if not spinGoldRF then
+            warn("[AutoGacha]: Remote GachaService.SpinX10Natal tidak ditemukan")
+            return false, nil
+        end
+
+        local ok, packed = pcall(function()
+            return table.pack(spinGoldRF:InvokeServer())
+        end)
+        if not ok or type(packed) ~= "table" then
+            return false, packed
+        end
+        return true, packed[1]
+    end
+
     local function doClaimReward(boxIndex)
         if not claimRF or not claimRF.Parent then
             claimRF = getGachaRemote("ClaimOneMultiReward")
@@ -3534,12 +3554,20 @@ local BlindboxHub = (function()
         updateUI()
         task.wait(0.3)
 
-        -- 2. PUTAR GACHA 10X DENGAN UANG
+        -- 2. PUTAR GACHA 10X (UANG / GOLD NATAL)
+        local isGold = (GachaConfig.SpinMode == "GOLD")
         GachaState.Phase = "SPINNING"
-        GachaState.LastResultText = "Memutar Gacha 10x (Pakai Uang)..."
+        GachaState.LastResultText = isGold
+            and "Memutar Gacha 10x (Gold / Natal)..."
+            or "Memutar Gacha 10x (Pakai Uang)..."
         updateUI()
 
-        local okSpin, spinRes = doSpinWithMoney()
+        local okSpin, spinRes
+        if isGold then
+            okSpin, spinRes = doSpinWithGold()
+        else
+            okSpin, spinRes = doSpinWithMoney()
+        end
         if not okSpin or not spinRes then
             GachaState.Phase = "ERROR"
             GachaState.LastResultText = "Gagal menghubungi server gacha!"
@@ -4188,6 +4216,401 @@ local JamAjaibHub = (function()
     }
 end)()
 
+
+-- ========================================================
+-- AUTO TP KADO JATUH SANTA (KadoSantaService)
+-- Deteksi event KadoJatuh (Kado_1 .. Kado_6) & KadoDiambil
+-- Menunggu kado benar-benar turun / mendarat ke jalan sebelum TP & ambil
+-- ========================================================
+local KadoSantaHub = (function()
+    local Config = {
+        FallbackScan     = true,  -- scan Workspace bila kado sudah jatuh sebelum script aktif
+        AutoPrompt       = true,  -- otomatis trigger ProximityPrompt / TouchInterest di kado
+        AutoReturn       = true,  -- otomatis balik ke posisi semula setelah semua kado habis diambil
+        WaitLanded       = true,  -- tunggu kado turun/mendarat di jalan sebelum TP & ambil
+        LandedVelMax     = 1.2,   -- batas kecepatan jatuh (studs/s) agar dianggap sudah berhenti di jalan
+        LandedPosEps     = 0.15,  -- selisih posisi minimum antar cek agar dianggap diam di jalan
+        LandedStableTime = 0.25,  -- durasi posisi stabil (detik) sebelum dianggap benar-benar mendarat
+        LandedMaxWait    = 12.0,  -- batas waktu maksimal menunggu satu kado turun ke jalan (detik)
+        TpSettleDelay    = 0.12,  -- jeda singkat setelah TP ke kado (detik)
+        ReturnDelay      = 0.20,  -- jeda singkat sebelum TP balik ke tempat awal (detik)
+        LoopInterval     = 0.20,  -- jeda antar pengecekan kado (detik)
+        DefaultNames     = { "Kado_1", "Kado_2", "Kado_3", "Kado_4", "Kado_5", "Kado_6" },
+    }
+
+    local State = {
+        Running       = false,
+        ActiveQueue   = {},    -- [namaKado] = true (kado yang sedang jatuh)
+        TrackData     = {},    -- [obj] = { lastPos, stableSince, firstSeen }
+        DetectedCount = 0,
+        TakenCount    = 0,
+        LastKado      = "-",
+        LastStatus    = "Idle. Menunggu kado jatuh dari Santa...",
+        SavedOrigin   = nil,   -- CFrame posisi awal sebelum berangkat ngambil kado
+    }
+
+    local cb = { update = function() end }
+    local workerThread = nil
+    local kadoJatuhConn = nil
+    local kadoDiambilConn = nil
+
+    local function getKadoRemote(name)
+        local re = nil
+        pcall(function()
+            re = ReplicatedStorage
+                :WaitForChild("NKSystem", 5)
+                :WaitForChild("Packages", 5)
+                :WaitForChild("Knit", 5)
+                :WaitForChild("Services", 5)
+                :WaitForChild("KadoSantaService", 5)
+                :WaitForChild("RE", 5)
+                :WaitForChild(name, 5)
+        end)
+        return re
+    end
+
+    local function collectGiftNames(arg, out)
+        if type(arg) == "string" and arg ~= "" then
+            table.insert(out, arg)
+        elseif type(arg) == "table" then
+            for _, v in pairs(arg) do
+                collectGiftNames(v, out)
+            end
+        end
+    end
+
+    local function getObjPart(obj)
+        if obj:IsA("BasePart") then
+            return obj
+        elseif obj:IsA("Model") then
+            return obj.PrimaryPart or obj:FindFirstChildWhichIsA("BasePart", true)
+        end
+        return nil
+    end
+
+    local function getObjPos(obj)
+        if obj:IsA("BasePart") then
+            return obj.Position
+        elseif obj:IsA("Model") then
+            local ok, cf = pcall(function() return obj:GetPivot() end)
+            if ok and cf then return cf.Position end
+            local part = getObjPart(obj)
+            if part then return part.Position end
+        end
+        return nil
+    end
+
+    -- Cek apakah kado sudah turun ke jalan (menyentuh tanah/jalan & tidak lagi melayang jatuh)
+    local function isKadoOnRoad(obj, pos)
+        if not Config.WaitLanded then
+            return true
+        end
+
+        local now = os.clock()
+        local td = State.TrackData[obj]
+        if not td then
+            td = { lastPos = pos, stableSince = nil, firstSeen = now }
+            State.TrackData[obj] = td
+        end
+
+        -- Pengaman timeout jika kado tersangkut di atas bangunan/pohon
+        if (now - td.firstSeen) >= Config.LandedMaxWait then
+            return true
+        end
+
+        local part = getObjPart(obj)
+        local velMag = 0
+        if part then
+            pcall(function()
+                velMag = part.AssemblyLinearVelocity.Magnitude
+            end)
+        end
+
+        local moved = (pos - td.lastPos).Magnitude
+        td.lastPos = pos
+
+        -- Cek raycast ke bawah dari posisi kado untuk memastikan ada permukaan jalan/tanah di bawahnya
+        local closeToGround = true
+        if part then
+            local params = RaycastParams.new()
+            params.FilterType = Enum.RaycastFilterType.Exclude
+            local ignore = { obj }
+            if LocalPlayer.Character then
+                table.insert(ignore, LocalPlayer.Character)
+            end
+            params.FilterDescendantsInstances = ignore
+
+            local halfY = (part.Size and part.Size.Y * 0.5) or 1.5
+            local ray = Workspace:Raycast(pos, Vector3.new(0, -(halfY + 2.5), 0), params)
+            closeToGround = (ray ~= nil)
+        end
+
+        local isStill = (velMag <= Config.LandedVelMax) and (moved <= Config.LandedPosEps) and closeToGround
+        if isStill then
+            if not td.stableSince then
+                td.stableSince = now
+            end
+            if (now - td.stableSince) >= Config.LandedStableTime then
+                return true
+            end
+        else
+            td.stableSince = nil
+        end
+
+        return false
+    end
+
+    local function findKadoInWorkspace(targetName)
+        local lname = string.lower(targetName)
+        for _, obj in ipairs(Workspace:GetDescendants()) do
+            if (obj:IsA("Model") or obj:IsA("BasePart")) and string.lower(obj.Name) == lname then
+                local pos = getObjPos(obj)
+                if pos then
+                    return obj, pos
+                end
+            end
+        end
+        return nil, nil
+    end
+
+    local function interactKado(obj)
+        if not Config.AutoPrompt or not obj then return end
+        -- 1. Trigger ProximityPrompt jika ada
+        local prompt = obj:IsA("ProximityPrompt") and obj or obj:FindFirstChildWhichIsA("ProximityPrompt", true)
+        if prompt and prompt.Enabled then
+            pcall(function()
+                prompt.RequiresLineOfSight = false
+                prompt.MaxActivationDistance = 999999
+                prompt.HoldDuration = 0
+            end)
+            pcall(firePrompt, prompt)
+        end
+        -- 2. Trigger TouchInterest jika ada & executor mendukung firetouchinterest
+        if typeof(firetouchinterest) == "function" then
+            local char = LocalPlayer.Character
+            local hrp = char and char:FindFirstChild("HumanoidRootPart")
+            if hrp then
+                local part = getObjPart(obj)
+                if part then
+                    pcall(function()
+                        firetouchinterest(hrp, part, 0)
+                        task.wait(0.05)
+                        firetouchinterest(hrp, part, 1)
+                    end)
+                end
+            end
+        end
+    end
+
+    local function connectEvents()
+        if not kadoJatuhConn then
+            local reJatuh = getKadoRemote("KadoJatuh")
+            if reJatuh then
+                kadoJatuhConn = reJatuh.OnClientEvent:Connect(function(...)
+                    local names = {}
+                    for _, arg in ipairs({ ... }) do
+                        collectGiftNames(arg, names)
+                    end
+                    if #names == 0 then
+                        for _, n in ipairs(Config.DefaultNames) do
+                            table.insert(names, n)
+                        end
+                    end
+                    for _, n in ipairs(names) do
+                        State.ActiveQueue[n] = true
+                    end
+                    State.DetectedCount += #names
+                    State.LastStatus = "Kado jatuh terdeteksi: " .. table.concat(names, ", ")
+                    print("[KadoSanta] " .. State.LastStatus)
+                    cb.update()
+                end)
+            else
+                warn("[KadoSanta] Remote KadoSantaService.RE.KadoJatuh tidak ditemukan")
+            end
+        end
+
+        if not kadoDiambilConn then
+            local reDiambil = getKadoRemote("KadoDiambil")
+            if reDiambil then
+                kadoDiambilConn = reDiambil.OnClientEvent:Connect(function(...)
+                    local names = {}
+                    for _, arg in ipairs({ ... }) do
+                        collectGiftNames(arg, names)
+                    end
+                    for _, n in ipairs(names) do
+                        State.ActiveQueue[n] = nil
+                    end
+                    State.TakenCount += 1
+                    State.LastStatus = (#names > 0)
+                        and ("Kado diambil: " .. table.concat(names, ", "))
+                        or ("Kado diambil! (Total: " .. tostring(State.TakenCount) .. ")")
+                    cb.update()
+                end)
+            end
+        end
+    end
+
+    local function saveOriginIfNeeded()
+        if not State.SavedOrigin then
+            local char = LocalPlayer.Character
+            local hrp = char and char:FindFirstChild("HumanoidRootPart")
+            if hrp then
+                State.SavedOrigin = hrp.CFrame
+            end
+        end
+    end
+
+    local function returnToOriginIfNeeded()
+        if not State.SavedOrigin then return end
+        local originCF = State.SavedOrigin
+        State.SavedOrigin = nil
+
+        if Config.AutoReturn then
+            State.LastStatus = "Kado habis! Balik ke posisi semula..."
+            cb.update()
+            task.wait(Config.ReturnDelay)
+
+            local char = LocalPlayer.Character
+            local hrp = char and char:FindFirstChild("HumanoidRootPart")
+            if hrp then
+                pcall(function()
+                    hrp.AssemblyLinearVelocity = Vector3.zero
+                    hrp.AssemblyAngularVelocity = Vector3.zero
+                end)
+                hrp.CFrame = originCF
+            else
+                safeTeleport(originCF.Position)
+            end
+            State.LastStatus = "Sudah balik ke tempat semula. Menunggu kado..."
+            cb.update()
+        end
+    end
+
+    local function cleanupTrackData()
+        for obj, _ in pairs(State.TrackData) do
+            if not obj or not obj.Parent then
+                State.TrackData[obj] = nil
+            end
+        end
+    end
+
+    local function startWorker()
+        connectEvents()
+        if workerThread then return end
+        workerThread = task.spawn(function()
+            while State.Running and isScriptRunning do
+                cleanupTrackData()
+                local foundAny = false
+                local waitingAir = false
+
+                -- 1. Prioritas kado dari event KadoJatuh
+                for kadoName, _ in pairs(State.ActiveQueue) do
+                    if not State.Running or not isScriptRunning then break end
+                    local obj, pos = findKadoInWorkspace(kadoName)
+                    if obj and pos then
+                        foundAny = true
+                        if isKadoOnRoad(obj, pos) then
+                            saveOriginIfNeeded()
+                            State.LastKado = kadoName
+                            State.LastStatus = "TP ke " .. kadoName .. " (sudah di jalan)..."
+                            cb.update()
+
+                            safeTeleport(pos)
+                            task.wait(Config.TpSettleDelay)
+                            interactKado(obj)
+
+                            if not obj.Parent then
+                                State.ActiveQueue[kadoName] = nil
+                                State.TrackData[obj] = nil
+                            end
+                        else
+                            waitingAir = true
+                            State.LastStatus = "Menunggu " .. kadoName .. " turun ke jalan..."
+                            cb.update()
+                        end
+                    else
+                        -- Kado sudah hilang dari workspace
+                        State.ActiveQueue[kadoName] = nil
+                    end
+                end
+
+                -- 2. Fallback scan Workspace untuk Kado_1 .. Kado_6
+                if not foundAny and Config.FallbackScan then
+                    for _, kadoName in ipairs(Config.DefaultNames) do
+                        if not State.Running or not isScriptRunning then break end
+                        local obj, pos = findKadoInWorkspace(kadoName)
+                        if obj and pos then
+                            foundAny = true
+                            if isKadoOnRoad(obj, pos) then
+                                saveOriginIfNeeded()
+                                State.LastKado = kadoName
+                                State.LastStatus = "Scan TP ke " .. kadoName .. " (sudah di jalan)..."
+                                cb.update()
+
+                                safeTeleport(pos)
+                                task.wait(Config.TpSettleDelay)
+                                interactKado(obj)
+
+                                if not obj.Parent then
+                                    State.TrackData[obj] = nil
+                                end
+                            else
+                                waitingAir = true
+                                State.LastStatus = "Menunggu " .. kadoName .. " turun ke jalan..."
+                                cb.update()
+                            end
+                        end
+                    end
+                end
+
+                -- 3. Jika sudah tidak ada kado tersisa dan sebelumnya sempat TP, balik ke tempat awal
+                if not foundAny and not waitingAir and State.SavedOrigin and next(State.ActiveQueue) == nil then
+                    returnToOriginIfNeeded()
+                end
+
+                task.wait(Config.LoopInterval)
+            end
+            workerThread = nil
+        end)
+    end
+
+    local function stopWorker()
+        State.Running = false
+        State.SavedOrigin = nil
+        table.clear(State.TrackData)
+        if workerThread then
+            task.cancel(workerThread)
+            workerThread = nil
+        end
+        State.LastStatus = "Stopped"
+        cb.update()
+    end
+
+    local function stopAll()
+        stopWorker()
+        if kadoJatuhConn then
+            kadoJatuhConn:Disconnect()
+            kadoJatuhConn = nil
+        end
+        if kadoDiambilConn then
+            kadoDiambilConn:Disconnect()
+            kadoDiambilConn = nil
+        end
+    end
+
+    -- Pasang listener sejak awal agar kado jatuh langsung tercatat
+    pcall(connectEvents)
+
+    return {
+        Config = Config,
+        State = State,
+        cb = cb,
+        startWorker = startWorker,
+        stopWorker = stopWorker,
+        stopAll = stopAll,
+    }
+end)()
+
 Loader.step(0.95, "Membangun antarmuka...")
 
 -- ========================================================
@@ -4576,7 +4999,7 @@ TabBar.BackgroundColor3 = Color3.fromRGB(10, 4, 15)
 TabBar.BorderSizePixel = 0
 TabBar.ScrollBarThickness = 2
 TabBar.ScrollBarImageColor3 = Color3.fromRGB(90, 15, 28)
-TabBar.CanvasSize = UDim2.new(0, 0, 0, 8 * 36 + 10)
+TabBar.CanvasSize = UDim2.new(0, 0, 0, 9 * 36 + 10)
 TabBar.Parent = MainFrame
 Instance.new("UICorner", TabBar).CornerRadius = UDim.new(0, 10)
 
@@ -6256,15 +6679,47 @@ local BlindboxPage = (function()
         ClaimInput.Text = tostring(GachaConfig.ClaimDelay)
     end))
 
+    -- Card pilihan mode spin: Uang (SpinX10WithMoney) vs Gold/Natal (SpinX10Natal)
+    local modeCard = createModernCard(page, 40, 218)
+    local modeLbl = Instance.new("TextLabel")
+    modeLbl.Size = UDim2.new(1, -130, 1, 0)
+    modeLbl.Position = UDim2.new(0, 12, 0, 0)
+    modeLbl.BackgroundTransparency = 1
+    modeLbl.Font = Enum.Font.GothamBold
+    modeLbl.Text = "🎰 Mode Spin x10:"
+    modeLbl.TextColor3 = Color3.fromRGB(230, 230, 245)
+    modeLbl.TextSize = 10
+    modeLbl.TextXAlignment = Enum.TextXAlignment.Left
+    modeLbl.Parent = modeCard
+
+    local modeBtn = Instance.new("TextButton")
+    modeBtn.Name = "SpinModeBtn"
+    modeBtn.Size = UDim2.new(0, 114, 0, 24)
+    modeBtn.Position = UDim2.new(1, -124, 0.5, -12)
+    modeBtn.BackgroundColor3 = Color3.fromRGB(16, 185, 129)
+    modeBtn.BorderSizePixel = 0
+    modeBtn.Font = Enum.Font.GothamBold
+    modeBtn.Text = "💰 UANG"
+    modeBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+    modeBtn.TextSize = 9.5
+    modeBtn.AutoButtonColor = false
+    modeBtn.Parent = modeCard
+    Instance.new("UICorner", modeBtn).CornerRadius = UDim.new(0, 6)
+
     local toggleBtn, toggleGrad = createHeroToggle(page, "ToggleBlindboxBtn", "▶  START AUTO GACHA (PAKAI UANG)", -44)
 
     local function repaint()
+        local isGold = (GachaConfig.SpinMode == "GOLD")
+        title.Text = isGold and "Auto Gacha Blindbox (x10 Gold)" or "Auto Gacha Blindbox (Pakai Uang)"
+        modeBtn.Text = isGold and "🌟 GOLD (NATAL)" or "💰 UANG"
+        modeBtn.BackgroundColor3 = isGold and Color3.fromRGB(217, 119, 6) or Color3.fromRGB(16, 185, 129)
+
         if GachaState.Running then
             toggleGrad.Color = ColorSequence.new({
                 ColorSequenceKeypoint.new(0, Color3.fromRGB(52, 211, 153)),
                 ColorSequenceKeypoint.new(1, Color3.fromRGB(16, 185, 129))
             })
-            toggleBtn.Text = "■  STOP AUTO GACHA (RUNNING)"
+            toggleBtn.Text = isGold and "■  STOP AUTO SPIN x10 GOLD" or "■  STOP AUTO GACHA (RUNNING)"
             badgeText.Text = "● ACTIVE"
             badgeText.TextColor3 = Color3.fromRGB(52, 211, 153)
             badge.BackgroundColor3 = Color3.fromRGB(20, 45, 35)
@@ -6273,12 +6728,17 @@ local BlindboxPage = (function()
                 ColorSequenceKeypoint.new(0, Color3.fromRGB(244, 63, 94)),
                 ColorSequenceKeypoint.new(1, Color3.fromRGB(225, 29, 72))
             })
-            toggleBtn.Text = "▶  START AUTO GACHA (PAKAI UANG)"
+            toggleBtn.Text = isGold and "▶  START AUTO SPIN x10 GOLD" or "▶  START AUTO GACHA (PAKAI UANG)"
             badgeText.Text = "● OFF"
             badgeText.TextColor3 = Color3.fromRGB(160, 165, 185)
             badge.BackgroundColor3 = Color3.fromRGB(30, 33, 46)
         end
     end
+
+    table.insert(Connections, modeBtn.Activated:Connect(function()
+        GachaConfig.SpinMode = (GachaConfig.SpinMode == "MONEY") and "GOLD" or "MONEY"
+        repaint()
+    end))
 
     B.cb.blindbox = function()
         sub.Text = string.format("Putaran %d | Box %d/10 | Total %d",
@@ -6927,6 +7387,193 @@ local JamAjaibPage = (function()
 end)()
 
 -- ========================================================
+-- TAB: AUTO TP KADO JATUH SANTA PAGE
+-- ========================================================
+local KadoSantaPage = (function()
+    local K = KadoSantaHub
+    local Config, State = K.Config, K.State
+
+    local page = Instance.new("Frame")
+    page.Name = "KadoSantaPage"
+    page.Size = UDim2.new(1, 0, 1, 0)
+    page.BackgroundTransparency = 1
+    page.Visible = false
+    page.Parent = ContentFrame
+
+    -- Card 1: Status
+    local statusCard = createModernCard(page, 48, 0)
+    local ico = Instance.new("TextLabel")
+    ico.Size = UDim2.new(0, 24, 0, 24)
+    ico.Position = UDim2.new(0, 12, 0.5, -12)
+    ico.BackgroundTransparency = 1
+    ico.Font = Enum.Font.GothamBold
+    ico.Text = "🎅"
+    ico.TextSize = 16
+    ico.Parent = statusCard
+
+    local title = Instance.new("TextLabel")
+    title.Size = UDim2.new(1, -120, 0, 16)
+    title.Position = UDim2.new(0, 42, 0, 8)
+    title.BackgroundTransparency = 1
+    title.Font = Enum.Font.GothamBold
+    title.Text = "Auto TP Kado Jatuh Santa"
+    title.TextColor3 = Color3.fromRGB(240, 240, 250)
+    title.TextSize = 11
+    title.TextXAlignment = Enum.TextXAlignment.Left
+    title.Parent = statusCard
+
+    local sub = Instance.new("TextLabel")
+    sub.Size = UDim2.new(1, -120, 0, 14)
+    sub.Position = UDim2.new(0, 42, 0, 25)
+    sub.BackgroundTransparency = 1
+    sub.Font = Enum.Font.Gotham
+    sub.Text = "Terdeteksi: 0 | Diambil: 0"
+    sub.TextColor3 = Color3.fromRGB(140, 145, 165)
+    sub.TextSize = 10
+    sub.TextXAlignment = Enum.TextXAlignment.Left
+    sub.Parent = statusCard
+
+    local badge = Instance.new("Frame")
+    badge.Size = UDim2.new(0, 68, 0, 22)
+    badge.Position = UDim2.new(1, -78, 0.5, -11)
+    badge.BackgroundColor3 = Color3.fromRGB(30, 33, 46)
+    badge.BorderSizePixel = 0
+    badge.Parent = statusCard
+    Instance.new("UICorner", badge).CornerRadius = UDim.new(0, 6)
+
+    local badgeText = Instance.new("TextLabel")
+    badgeText.Size = UDim2.new(1, 0, 1, 0)
+    badgeText.BackgroundTransparency = 1
+    badgeText.Font = Enum.Font.GothamBold
+    badgeText.Text = "● OFF"
+    badgeText.TextColor3 = Color3.fromRGB(160, 165, 185)
+    badgeText.TextSize = 9
+    badgeText.Parent = badge
+
+    local function makeToggleCard(posY, labelTxt, defaultVal, onToggle)
+        local card = createModernCard(page, 40, posY)
+        local lbl = Instance.new("TextLabel")
+        lbl.Size = UDim2.new(1, -90, 1, 0)
+        lbl.Position = UDim2.new(0, 12, 0, 0)
+        lbl.BackgroundTransparency = 1
+        lbl.Font = Enum.Font.GothamBold
+        lbl.Text = labelTxt
+        lbl.TextColor3 = Color3.fromRGB(230, 230, 245)
+        lbl.TextSize = 10
+        lbl.TextXAlignment = Enum.TextXAlignment.Left
+        lbl.Parent = card
+
+        local btn = Instance.new("TextButton")
+        btn.Size = UDim2.new(0, 60, 0, 24)
+        btn.Position = UDim2.new(1, -72, 0.5, -12)
+        btn.BackgroundColor3 = defaultVal and Color3.fromRGB(16, 185, 129) or Color3.fromRGB(45, 48, 65)
+        btn.BorderSizePixel = 0
+        btn.Font = Enum.Font.GothamBold
+        btn.Text = defaultVal and "ON" or "OFF"
+        btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+        btn.TextSize = 10
+        btn.AutoButtonColor = false
+        btn.Parent = card
+        Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
+
+        table.insert(Connections, btn.Activated:Connect(function()
+            local newVal = onToggle()
+            btn.Text = newVal and "ON" or "OFF"
+            btn.BackgroundColor3 = newVal and Color3.fromRGB(16, 185, 129) or Color3.fromRGB(45, 48, 65)
+        end))
+        return card, btn
+    end
+
+    makeToggleCard(54, "🔍 Scan Workspace (Kado_1 .. Kado_6)", Config.FallbackScan, function()
+        Config.FallbackScan = not Config.FallbackScan
+        return Config.FallbackScan
+    end)
+
+    makeToggleCard(100, "🪂 Tunggu Kado Turun ke Jalan Baru Ambil", Config.WaitLanded, function()
+        Config.WaitLanded = not Config.WaitLanded
+        return Config.WaitLanded
+    end)
+
+    makeToggleCard(146, "⚡ Auto Ambil / Trigger Prompt", Config.AutoPrompt, function()
+        Config.AutoPrompt = not Config.AutoPrompt
+        return Config.AutoPrompt
+    end)
+
+    makeToggleCard(192, "↩️ Auto Balik ke Tempat Awal (Kado Habis)", Config.AutoReturn, function()
+        Config.AutoReturn = not Config.AutoReturn
+        return Config.AutoReturn
+    end)
+
+    -- Card Log Status
+    local logCard = createModernCard(page, 62, 238)
+    local logTitle = Instance.new("TextLabel")
+    logTitle.Size = UDim2.new(1, -24, 0, 14)
+    logTitle.Position = UDim2.new(0, 12, 0, 6)
+    logTitle.BackgroundTransparency = 1
+    logTitle.Font = Enum.Font.GothamBold
+    logTitle.Text = "STATUS DETEKSI KADO SANTA"
+    logTitle.TextColor3 = Color3.fromRGB(99, 102, 241)
+    logTitle.TextSize = 8.5
+    logTitle.TextXAlignment = Enum.TextXAlignment.Left
+    logTitle.Parent = logCard
+
+    local logDesc = Instance.new("TextLabel")
+    logDesc.Size = UDim2.new(1, -24, 0, 36)
+    logDesc.Position = UDim2.new(0, 12, 0, 22)
+    logDesc.BackgroundTransparency = 1
+    logDesc.Font = Enum.Font.Gotham
+    logDesc.Text = State.LastStatus
+    logDesc.TextColor3 = Color3.fromRGB(180, 185, 205)
+    logDesc.TextSize = 9
+    logDesc.TextWrapped = true
+    logDesc.TextXAlignment = Enum.TextXAlignment.Left
+    logDesc.TextYAlignment = Enum.TextYAlignment.Top
+    logDesc.Parent = logCard
+
+    local toggleBtn, toggleGrad = createHeroToggle(page, "ToggleKadoBtn", "▶  START AUTO TP KADO JATUH", -44)
+
+    local function repaint()
+        if State.Running then
+            toggleGrad.Color = ColorSequence.new({
+                ColorSequenceKeypoint.new(0, Color3.fromRGB(52, 211, 153)),
+                ColorSequenceKeypoint.new(1, Color3.fromRGB(16, 185, 129))
+            })
+            toggleBtn.Text = "■  STOP AUTO TP KADO (RUNNING)"
+            badgeText.Text = "● ACTIVE"
+            badgeText.TextColor3 = Color3.fromRGB(52, 211, 153)
+            badge.BackgroundColor3 = Color3.fromRGB(20, 45, 35)
+        else
+            toggleGrad.Color = ColorSequence.new({
+                ColorSequenceKeypoint.new(0, Color3.fromRGB(244, 63, 94)),
+                ColorSequenceKeypoint.new(1, Color3.fromRGB(225, 29, 72))
+            })
+            toggleBtn.Text = "▶  START AUTO TP KADO JATUH"
+            badgeText.Text = "● OFF"
+            badgeText.TextColor3 = Color3.fromRGB(160, 165, 185)
+            badge.BackgroundColor3 = Color3.fromRGB(30, 33, 46)
+        end
+    end
+
+    K.cb.update = function()
+        sub.Text = string.format("Terdeteksi: %d | Diambil: %d | Last: %s", State.DetectedCount, State.TakenCount, State.LastKado)
+        logDesc.Text = State.LastStatus
+        repaint()
+    end
+
+    table.insert(Connections, toggleBtn.Activated:Connect(function()
+        State.Running = not State.Running
+        if State.Running then
+            K.startWorker()
+        else
+            K.stopWorker()
+        end
+        repaint()
+    end))
+
+    return page
+end)()
+
+-- ========================================================
 -- FOOTER BAR [JJK THEME]
 -- ========================================================
 local Footer = Instance.new("Frame")
@@ -6996,6 +7643,7 @@ local TAB_MAP = {
     Blindbox = { page = BlindboxPage, btn = createTabPill("🎁  BLINDBOX") },
     Detect   = { page = DetectPage,   btn = createTabPill("🛡️  DETECT") },
     Jam      = { page = JamAjaibPage, btn = createTabPill("⏰  JAM AJAIB") },
+    Kado     = { page = KadoSantaPage, btn = createTabPill("🎅  KADO") },
 }
 
 local function switchTab(tab)
@@ -7032,6 +7680,7 @@ table.insert(Connections, TabTernakBtn.Activated:Connect(function() switchTab("T
 table.insert(Connections, TAB_MAP.Blindbox.btn.Activated:Connect(function() switchTab("Blindbox") end))
 table.insert(Connections, TAB_MAP.Detect.btn.Activated:Connect(function() switchTab("Detect") end))
 table.insert(Connections, TAB_MAP.Jam.btn.Activated:Connect(function() switchTab("Jam") end))
+table.insert(Connections, TAB_MAP.Kado.btn.Activated:Connect(function() switchTab("Kado") end))
 
 -- ========================================================
 -- LOGIC HANDLERS & ANIMATIONS
@@ -7318,6 +7967,7 @@ local function shutdown()
     pcall(TernakHub.stopAll)
     pcall(BlindboxHub.stopAll)
     pcall(JamAjaibHub.stopAll)
+    pcall(KadoSantaHub.stopAll)
     pcall(Loader.destroy)
 
     for _, conn in ipairs(Connections) do
