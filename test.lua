@@ -1,4 +1,18 @@
-
+--[[
+    ╔═══════════════════════════════════════════════════════════════╗
+    ║                 ⚡ INDO-KOST ULTRA HUB v2.5 ⚡                 ║
+    ║                    👑 SMITH GANTENG 👑                        ║
+    ║       Modern Cyber Dark Edition - All-In-One Automation       ║
+    ║  - Auto Plant: Multi-Plot Selection + Auto TP ke Plot         ║
+    ║  - Auto Clean: Remote Signal + Auto Prompt + TP Jarak Jauh    ║
+    ║  - Anti-AFK: Cegah Kick Idle 20 Menit (Tombol Terpisah)       ║
+    ║  - Alur Clean: Bersih > Tunggu Sampah > Ambil > Buang         ║
+║  - Anti-Detect: Jitter TP + Random Delay + Rate Limit         ║
+    ║  - Kompatibel multi-executor (fallback otomatis)              ║
+    ║  - Auto Acc Penyewa + Spin Gratis saat 10 Penyewa (Terpisah)  ║
+    ║  - High-End Glassmorphism UI with UIGradient & Micro-Tweens   ║
+    ╚═══════════════════════════════════════════════════════════════╝
+--]]
 
 -- SERVICES
 local Players = game:GetService("Players")
@@ -4220,72 +4234,105 @@ end)()
 -- ========================================================
 -- AUTO TP KADO JATUH SANTA (KadoSantaService)
 -- Deteksi event KadoJatuh (Kado_1 .. Kado_6) & KadoDiambil
--- Menunggu kado benar-benar turun / mendarat ke jalan sebelum TP & ambil
 -- ========================================================
 local KadoSantaHub = (function()
     local Config = {
-        FallbackScan     = true,  -- scan Workspace bila kado sudah jatuh sebelum script aktif
-        AutoPrompt       = true,  -- otomatis trigger ProximityPrompt / TouchInterest di kado
-        AutoReturn       = true,  -- otomatis balik ke posisi semula setelah semua kado habis diambil
-        WaitLanded       = true,  -- tunggu kado turun/mendarat di jalan sebelum TP & ambil
-        LandedVelMax     = 1.2,   -- batas kecepatan jatuh (studs/s) agar dianggap sudah berhenti di jalan
-        LandedPosEps     = 0.15,  -- selisih posisi minimum antar cek agar dianggap diam di jalan
-        LandedStableTime = 0.25,  -- durasi posisi stabil (detik) sebelum dianggap benar-benar mendarat
-        LandedMaxWait    = 12.0,  -- batas waktu maksimal menunggu satu kado turun ke jalan (detik)
-        TpSettleDelay    = 0.12,  -- jeda singkat setelah TP ke kado (detik)
-        ReturnDelay      = 0.20,  -- jeda singkat sebelum TP balik ke tempat awal (detik)
-        LoopInterval     = 0.20,  -- jeda antar pengecekan kado (detik)
-        DefaultNames     = { "Kado_1", "Kado_2", "Kado_3", "Kado_4", "Kado_5", "Kado_6" },
+        FallbackScan   = true,  -- scan Workspace untuk objek bernama Kado_1 .. Kado_6
+        AutoPrompt     = true,  -- otomatis trigger ProximityPrompt / TouchInterest di kado
+        TpSettleDelay  = 0.12,  -- jeda singkat setelah TP ke kado (detik)
+        LoopInterval   = 0.25,  -- jeda antar pengecekan kado (detik)
+        DefaultNames   = { "Kado_1", "Kado_2", "Kado_3", "Kado_4", "Kado_5", "Kado_6" },
+        WaitLanding    = true,  -- tunggu kado selesai jatuh dulu sebelum TP & ambil
+        LandEpsilon    = 0.05,  -- selisih posisi (stud) antar cek yang dianggap "diam"
+        LandStableTime = 0.35,  -- kado harus diam selama ini (detik) baru dianggap mendarat
+        LandTimeout    = 10,    -- batas tunggu mendarat (detik); lewat ini tetap diambil
+        LandPollInterval = 0.1, -- jeda cek saat masih menunggu kado jatuh (detik)
+        QueueGrace     = 12,    -- batas tunggu kado muncul di Workspace setelah event (detik)
+        RetryCooldown  = 0.6,   -- jeda ambil ulang kado yang sama bila belum hilang (detik)
+        WatchWorkspace = true,  -- deteksi langsung kado baru yang muncul di Workspace
+        Debug          = true,  -- print argumen event & remote ke console (F9)
     }
 
     local State = {
         Running       = false,
         ActiveQueue   = {},    -- [namaKado] = true (kado yang sedang jatuh)
-        TrackData     = {},    -- [obj] = { lastPos, stableSince, firstSeen }
+        QueuedAt      = {},    -- [namaKado] = os.clock() saat masuk antrean
         DetectedCount = 0,
         TakenCount    = 0,
         LastKado      = "-",
+        LastHintPos   = nil,   -- posisi dari argumen event (bila ada) untuk memancing streaming
         LastStatus    = "Idle. Menunggu kado jatuh dari Santa...",
-        SavedOrigin   = nil,   -- CFrame posisi awal sebelum berangkat ngambil kado
     }
 
     local cb = { update = function() end }
     local workerThread = nil
     local kadoJatuhConn = nil
     local kadoDiambilConn = nil
+    local debugConns = {}
+    local watchConn = nil
+    local landTrack = setmetatable({}, { __mode = "k" }) -- [obj] = { pos, stableSince, firstSeen, nextTry }
 
-    local function getKadoRemote(name)
-        local re = nil
+    local function dbg(msg)
+        if Config.Debug then print("[KadoSanta] " .. msg) end
+    end
+
+    local function isKadoName(name)
+        return string.lower(name):match("^kado[_%s%-]?%d+") ~= nil
+    end
+
+    local function inCharacter(obj)
+        local a = obj
+        while a and a ~= Workspace do
+            if a:IsA("Model") and Players:GetPlayerFromCharacter(a) then return true end
+            a = a.Parent
+        end
+        return false
+    end
+
+    local function getKadoFolder()
+        local f = nil
         pcall(function()
-            re = ReplicatedStorage
+            f = ReplicatedStorage
                 :WaitForChild("NKSystem", 5)
                 :WaitForChild("Packages", 5)
                 :WaitForChild("Knit", 5)
                 :WaitForChild("Services", 5)
                 :WaitForChild("KadoSantaService", 5)
                 :WaitForChild("RE", 5)
-                :WaitForChild(name, 5)
         end)
-        return re
+        return f
     end
 
-    local function collectGiftNames(arg, out)
-        if type(arg) == "string" and arg ~= "" then
-            table.insert(out, arg)
-        elseif type(arg) == "table" then
-            for _, v in pairs(arg) do
-                collectGiftNames(v, out)
+    local function getKadoRemote(name)
+        local folder = getKadoFolder()
+        return folder and folder:WaitForChild(name, 5) or nil
+    end
+
+    local function describe(v)
+        local t = typeof(v)
+        if t == "string" or t == "number" or t == "boolean" then return t .. ":" .. tostring(v) end
+        if t == "Instance" then return "Instance:" .. v:GetFullName() end
+        if t == "table" then return "table" end
+        return t .. ":" .. tostring(v)
+    end
+
+    -- Kumpulkan nama kado & posisi dari argumen event (rekursif)
+    local function collectGiftInfo(arg, names, posOut)
+        local t = typeof(arg)
+        if t == "string" then
+            if isKadoName(arg) then table.insert(names, arg) end
+        elseif t == "Instance" then
+            if isKadoName(arg.Name) then table.insert(names, arg.Name) end
+        elseif t == "Vector3" then
+            posOut.pos = arg
+        elseif t == "CFrame" then
+            posOut.pos = arg.Position
+        elseif t == "table" then
+            for k, v in pairs(arg) do
+                if type(k) == "string" and isKadoName(k) then table.insert(names, k) end
+                collectGiftInfo(v, names, posOut)
             end
         end
-    end
-
-    local function getObjPart(obj)
-        if obj:IsA("BasePart") then
-            return obj
-        elseif obj:IsA("Model") then
-            return obj.PrimaryPart or obj:FindFirstChildWhichIsA("BasePart", true)
-        end
-        return nil
     end
 
     local function getObjPos(obj)
@@ -4294,76 +4341,17 @@ local KadoSantaHub = (function()
         elseif obj:IsA("Model") then
             local ok, cf = pcall(function() return obj:GetPivot() end)
             if ok and cf then return cf.Position end
-            local part = getObjPart(obj)
+            local part = obj.PrimaryPart or obj:FindFirstChildWhichIsA("BasePart", true)
             if part then return part.Position end
         end
         return nil
     end
 
-    -- Cek apakah kado sudah turun ke jalan (menyentuh tanah/jalan & tidak lagi melayang jatuh)
-    local function isKadoOnRoad(obj, pos)
-        if not Config.WaitLanded then
-            return true
-        end
-
-        local now = os.clock()
-        local td = State.TrackData[obj]
-        if not td then
-            td = { lastPos = pos, stableSince = nil, firstSeen = now }
-            State.TrackData[obj] = td
-        end
-
-        -- Pengaman timeout jika kado tersangkut di atas bangunan/pohon
-        if (now - td.firstSeen) >= Config.LandedMaxWait then
-            return true
-        end
-
-        local part = getObjPart(obj)
-        local velMag = 0
-        if part then
-            pcall(function()
-                velMag = part.AssemblyLinearVelocity.Magnitude
-            end)
-        end
-
-        local moved = (pos - td.lastPos).Magnitude
-        td.lastPos = pos
-
-        -- Cek raycast ke bawah dari posisi kado untuk memastikan ada permukaan jalan/tanah di bawahnya
-        local closeToGround = true
-        if part then
-            local params = RaycastParams.new()
-            params.FilterType = Enum.RaycastFilterType.Exclude
-            local ignore = { obj }
-            if LocalPlayer.Character then
-                table.insert(ignore, LocalPlayer.Character)
-            end
-            params.FilterDescendantsInstances = ignore
-
-            local halfY = (part.Size and part.Size.Y * 0.5) or 1.5
-            local ray = Workspace:Raycast(pos, Vector3.new(0, -(halfY + 2.5), 0), params)
-            closeToGround = (ray ~= nil)
-        end
-
-        local isStill = (velMag <= Config.LandedVelMax) and (moved <= Config.LandedPosEps) and closeToGround
-        if isStill then
-            if not td.stableSince then
-                td.stableSince = now
-            end
-            if (now - td.stableSince) >= Config.LandedStableTime then
-                return true
-            end
-        else
-            td.stableSince = nil
-        end
-
-        return false
-    end
-
     local function findKadoInWorkspace(targetName)
         local lname = string.lower(targetName)
         for _, obj in ipairs(Workspace:GetDescendants()) do
-            if (obj:IsA("Model") or obj:IsA("BasePart")) and string.lower(obj.Name) == lname then
+            if (obj:IsA("Model") or obj:IsA("BasePart")) and string.lower(obj.Name) == lname
+                and not inCharacter(obj) then
                 local pos = getObjPos(obj)
                 if pos then
                     return obj, pos
@@ -4371,6 +4359,45 @@ local KadoSantaHub = (function()
             end
         end
         return nil, nil
+    end
+
+    -- Scan sekali: semua objek yang namanya mirip Kado_N (toleran Kado1 / kado_1 / Kado 1)
+    local function scanAllKado()
+        local list = {}
+        for _, obj in ipairs(Workspace:GetDescendants()) do
+            if (obj:IsA("Model") or obj:IsA("BasePart")) and isKadoName(obj.Name)
+                and not inCharacter(obj) then
+                -- lewati bagian dalam kado yang namanya juga Kado_N (ambil induk saja)
+                local parent = obj.Parent
+                if not (parent and parent:IsA("Model") and isKadoName(parent.Name)) then
+                    local pos = getObjPos(obj)
+                    if pos then table.insert(list, { obj = obj, pos = pos }) end
+                end
+            end
+        end
+        return list
+    end
+
+    local function resetLandTrack()
+        table.clear(landTrack)
+    end
+
+    -- Deteksi tunggu jatuh: dianggap mendarat bila posisi diam (< LandEpsilon) selama LandStableTime
+    local function hasLanded(obj, pos)
+        if not Config.WaitLanding then return true end
+        local now = os.clock()
+        local t = landTrack[obj]
+        if not t then
+            landTrack[obj] = { pos = pos, stableSince = now, firstSeen = now, nextTry = 0 }
+            return false
+        end
+        if (pos - t.pos).Magnitude > Config.LandEpsilon then
+            t.pos = pos
+            t.stableSince = now
+        end
+        if now - t.stableSince >= Config.LandStableTime then return true end
+        if now - t.firstSeen >= Config.LandTimeout then return true end
+        return false
     end
 
     local function interactKado(obj)
@@ -4390,7 +4417,7 @@ local KadoSantaHub = (function()
             local char = LocalPlayer.Character
             local hrp = char and char:FindFirstChild("HumanoidRootPart")
             if hrp then
-                local part = getObjPart(obj)
+                local part = obj:IsA("BasePart") and obj or obj:FindFirstChildWhichIsA("BasePart", true)
                 if part then
                     pcall(function()
                         firetouchinterest(hrp, part, 0)
@@ -4402,30 +4429,38 @@ local KadoSantaHub = (function()
         end
     end
 
+    local function enqueue(name)
+        if not State.ActiveQueue[name] then
+            State.DetectedCount += 1
+        end
+        State.ActiveQueue[name] = true
+        State.QueuedAt[name] = os.clock()
+    end
+
     local function connectEvents()
         if not kadoJatuhConn then
             local reJatuh = getKadoRemote("KadoJatuh")
             if reJatuh then
                 kadoJatuhConn = reJatuh.OnClientEvent:Connect(function(...)
-                    local names = {}
-                    for _, arg in ipairs({ ... }) do
-                        collectGiftNames(arg, names)
+                    local args = { ... }
+                    if Config.Debug then
+                        local d = {}
+                        for i, a in ipairs(args) do d[i] = describe(a) end
+                        dbg("KadoJatuh args: " .. (#d > 0 and table.concat(d, " | ") or "(kosong)"))
                     end
+                    local names, posOut = {}, {}
+                    for _, arg in ipairs(args) do collectGiftInfo(arg, names, posOut) end
+                    if posOut.pos then State.LastHintPos = posOut.pos end
                     if #names == 0 then
-                        for _, n in ipairs(Config.DefaultNames) do
-                            table.insert(names, n)
-                        end
+                        for _, n in ipairs(Config.DefaultNames) do table.insert(names, n) end
                     end
-                    for _, n in ipairs(names) do
-                        State.ActiveQueue[n] = true
-                    end
-                    State.DetectedCount += #names
+                    resetLandTrack() -- mulai hitung ulang tunggu jatuh
+                    for _, n in ipairs(names) do enqueue(n) end
                     State.LastStatus = "Kado jatuh terdeteksi: " .. table.concat(names, ", ")
-                    print("[KadoSanta] " .. State.LastStatus)
+                    dbg(State.LastStatus)
                     cb.update()
                 end)
-            else
-                warn("[KadoSanta] Remote KadoSantaService.RE.KadoJatuh tidak ditemukan")
+                dbg("Listener KadoJatuh terpasang")
             end
         end
 
@@ -4433,12 +4468,11 @@ local KadoSantaHub = (function()
             local reDiambil = getKadoRemote("KadoDiambil")
             if reDiambil then
                 kadoDiambilConn = reDiambil.OnClientEvent:Connect(function(...)
-                    local names = {}
-                    for _, arg in ipairs({ ... }) do
-                        collectGiftNames(arg, names)
-                    end
+                    local names, posOut = {}, {}
+                    for _, arg in ipairs({ ... }) do collectGiftInfo(arg, names, posOut) end
                     for _, n in ipairs(names) do
                         State.ActiveQueue[n] = nil
+                        State.QueuedAt[n] = nil
                     end
                     State.TakenCount += 1
                     State.LastStatus = (#names > 0)
@@ -4446,129 +4480,124 @@ local KadoSantaHub = (function()
                         or ("Kado diambil! (Total: " .. tostring(State.TakenCount) .. ")")
                     cb.update()
                 end)
+                dbg("Listener KadoDiambil terpasang")
             end
         end
-    end
 
-    local function saveOriginIfNeeded()
-        if not State.SavedOrigin then
-            local char = LocalPlayer.Character
-            local hrp = char and char:FindFirstChild("HumanoidRootPart")
-            if hrp then
-                State.SavedOrigin = hrp.CFrame
-            end
-        end
-    end
-
-    local function returnToOriginIfNeeded()
-        if not State.SavedOrigin then return end
-        local originCF = State.SavedOrigin
-        State.SavedOrigin = nil
-
-        if Config.AutoReturn then
-            State.LastStatus = "Kado habis! Balik ke posisi semula..."
-            cb.update()
-            task.wait(Config.ReturnDelay)
-
-            local char = LocalPlayer.Character
-            local hrp = char and char:FindFirstChild("HumanoidRootPart")
-            if hrp then
-                pcall(function()
-                    hrp.AssemblyLinearVelocity = Vector3.zero
-                    hrp.AssemblyAngularVelocity = Vector3.zero
-                end)
-                hrp.CFrame = originCF
+        -- Diagnostik: dengarkan remote lain di folder RE & tampilkan daftar namanya
+        if Config.Debug and #debugConns == 0 then
+            local folder = getKadoFolder()
+            if folder then
+                local list = {}
+                for _, c in ipairs(folder:GetChildren()) do
+                    table.insert(list, c.Name .. "(" .. c.ClassName .. ")")
+                    if c:IsA("RemoteEvent") and c.Name ~= "KadoJatuh" and c.Name ~= "KadoDiambil" then
+                        table.insert(debugConns, c.OnClientEvent:Connect(function(...)
+                            local d = {}
+                            for i, a in ipairs({ ... }) do d[i] = describe(a) end
+                            dbg("Event " .. c.Name .. ": " .. table.concat(d, " | "))
+                        end))
+                    end
+                end
+                dbg("Isi KadoSantaService.RE: " .. table.concat(list, ", "))
             else
-                safeTeleport(originCF.Position)
+                warn("[KadoSanta] Folder KadoSantaService.RE tidak ditemukan di ReplicatedStorage")
             end
-            State.LastStatus = "Sudah balik ke tempat semula. Menunggu kado..."
-            cb.update()
         end
     end
 
-    local function cleanupTrackData()
-        for obj, _ in pairs(State.TrackData) do
-            if not obj or not obj.Parent then
-                State.TrackData[obj] = nil
-            end
-        end
+    -- Deteksi langsung via Workspace: tetap jalan walau remote tidak terdeteksi
+    local function startWatcher()
+        if watchConn or not Config.WatchWorkspace then return end
+        watchConn = Workspace.DescendantAdded:Connect(function(d)
+            if not State.Running then return end
+            if not (d:IsA("Model") or d:IsA("BasePart")) then return end
+            if not isKadoName(d.Name) or inCharacter(d) then return end
+            enqueue(d.Name)
+            State.LastStatus = "Kado muncul di Workspace: " .. d.Name
+            dbg(State.LastStatus)
+            cb.update()
+        end)
+    end
+
+    local function stopWatcher()
+        if watchConn then watchConn:Disconnect() watchConn = nil end
     end
 
     local function startWorker()
-        connectEvents()
+        State.Running = true
+        task.spawn(function() pcall(connectEvents) end) -- jangan blok UI bila path remote lambat
+        startWatcher()
         if workerThread then return end
         workerThread = task.spawn(function()
+            local lastRetry = os.clock()
+            local lastHintTp = 0
             while State.Running and isScriptRunning do
-                cleanupTrackData()
-                local foundAny = false
-                local waitingAir = false
+                local foundAny, waitingAny = false, false
+                local now = os.clock()
 
-                -- 1. Prioritas kado dari event KadoJatuh
-                for kadoName, _ in pairs(State.ActiveQueue) do
+                -- Coba sambungkan ulang listener bila belum terpasang
+                if (not kadoJatuhConn or not kadoDiambilConn) and now - lastRetry > 8 then
+                    lastRetry = now
+                    task.spawn(function() pcall(connectEvents) end)
+                end
+
+                -- Proses satu kado: tunggu mendarat -> TP -> ambil. Return true bila ada aksi/penantian
+                local function handle(obj, pos, label)
+                    foundAny = true
+                    State.LastKado = label
+                    if not hasLanded(obj, pos) then
+                        waitingAny = true
+                        State.LastStatus = "Menunggu " .. label .. " selesai jatuh..."
+                        cb.update()
+                        return
+                    end
+                    local t = landTrack[obj]
+                    local n = os.clock()
+                    if t and n < t.nextTry then return end
+                    if t then t.nextTry = n + Config.RetryCooldown end
+                    State.LastStatus = "Mendarat! TP ke " .. label .. "..."
+                    cb.update()
+                    safeTeleport(pos)
+                    task.wait(Config.TpSettleDelay)
+                    interactKado(obj)
+                end
+
+                -- 1. Prioritas kado dari event KadoJatuh / watcher
+                for kadoName in pairs(State.ActiveQueue) do
                     if not State.Running or not isScriptRunning then break end
                     local obj, pos = findKadoInWorkspace(kadoName)
                     if obj and pos then
-                        foundAny = true
-                        if isKadoOnRoad(obj, pos) then
-                            saveOriginIfNeeded()
-                            State.LastKado = kadoName
-                            State.LastStatus = "TP ke " .. kadoName .. " (sudah di jalan)..."
-                            cb.update()
-
-                            safeTeleport(pos)
-                            task.wait(Config.TpSettleDelay)
-                            interactKado(obj)
-
-                            if not obj.Parent then
-                                State.ActiveQueue[kadoName] = nil
-                                State.TrackData[obj] = nil
-                            end
-                        else
-                            waitingAir = true
-                            State.LastStatus = "Menunggu " .. kadoName .. " turun ke jalan..."
-                            cb.update()
+                        handle(obj, pos, kadoName)
+                        if not obj.Parent then
+                            State.ActiveQueue[kadoName] = nil
+                            State.QueuedAt[kadoName] = nil
                         end
-                    else
-                        -- Kado sudah hilang dari workspace
+                    elseif now - (State.QueuedAt[kadoName] or now) > Config.QueueGrace then
+                        -- Sudah lama tidak muncul di Workspace -> buang dari antrean
                         State.ActiveQueue[kadoName] = nil
-                    end
-                end
-
-                -- 2. Fallback scan Workspace untuk Kado_1 .. Kado_6
-                if not foundAny and Config.FallbackScan then
-                    for _, kadoName in ipairs(Config.DefaultNames) do
-                        if not State.Running or not isScriptRunning then break end
-                        local obj, pos = findKadoInWorkspace(kadoName)
-                        if obj and pos then
-                            foundAny = true
-                            if isKadoOnRoad(obj, pos) then
-                                saveOriginIfNeeded()
-                                State.LastKado = kadoName
-                                State.LastStatus = "Scan TP ke " .. kadoName .. " (sudah di jalan)..."
-                                cb.update()
-
-                                safeTeleport(pos)
-                                task.wait(Config.TpSettleDelay)
-                                interactKado(obj)
-
-                                if not obj.Parent then
-                                    State.TrackData[obj] = nil
-                                end
-                            else
-                                waitingAir = true
-                                State.LastStatus = "Menunggu " .. kadoName .. " turun ke jalan..."
-                                cb.update()
-                            end
+                        State.QueuedAt[kadoName] = nil
+                    else
+                        -- Event sudah datang tapi objek belum ada di client (replikasi/streaming)
+                        waitingAny = true
+                        State.LastStatus = "Menunggu " .. kadoName .. " muncul di Workspace..."
+                        if State.LastHintPos and now - lastHintTp > 1.5 then
+                            lastHintTp = now
+                            safeTeleport(State.LastHintPos) -- pancing streaming area kado
                         end
+                        cb.update()
                     end
                 end
 
-                -- 3. Jika sudah tidak ada kado tersisa dan sebelumnya sempat TP, balik ke tempat awal
-                if not foundAny and not waitingAir and State.SavedOrigin and next(State.ActiveQueue) == nil then
-                    returnToOriginIfNeeded()
+                -- 2. Fallback scan Workspace (nama mirip Kado_N)
+                if not foundAny and Config.FallbackScan then
+                    for _, item in ipairs(scanAllKado()) do
+                        if not State.Running or not isScriptRunning then break end
+                        handle(item.obj, item.pos, item.obj.Name)
+                    end
                 end
 
-                task.wait(Config.LoopInterval)
+                task.wait(waitingAny and Config.LandPollInterval or Config.LoopInterval)
             end
             workerThread = nil
         end)
@@ -4576,30 +4605,26 @@ local KadoSantaHub = (function()
 
     local function stopWorker()
         State.Running = false
-        State.SavedOrigin = nil
-        table.clear(State.TrackData)
         if workerThread then
             task.cancel(workerThread)
             workerThread = nil
         end
+        stopWatcher()
+        resetLandTrack()
         State.LastStatus = "Stopped"
         cb.update()
     end
 
     local function stopAll()
         stopWorker()
-        if kadoJatuhConn then
-            kadoJatuhConn:Disconnect()
-            kadoJatuhConn = nil
-        end
-        if kadoDiambilConn then
-            kadoDiambilConn:Disconnect()
-            kadoDiambilConn = nil
-        end
+        if kadoJatuhConn then kadoJatuhConn:Disconnect() kadoJatuhConn = nil end
+        if kadoDiambilConn then kadoDiambilConn:Disconnect() kadoDiambilConn = nil end
+        for _, c in ipairs(debugConns) do pcall(function() c:Disconnect() end) end
+        table.clear(debugConns)
     end
 
-    -- Pasang listener sejak awal agar kado jatuh langsung tercatat
-    pcall(connectEvents)
+    -- Pasang listener sejak awal (di thread terpisah agar loading tidak tertahan)
+    task.spawn(function() pcall(connectEvents) end)
 
     return {
         Config = Config,
@@ -7489,23 +7514,18 @@ local KadoSantaPage = (function()
         return Config.FallbackScan
     end)
 
-    makeToggleCard(100, "🪂 Tunggu Kado Turun ke Jalan Baru Ambil", Config.WaitLanded, function()
-        Config.WaitLanded = not Config.WaitLanded
-        return Config.WaitLanded
-    end)
-
-    makeToggleCard(146, "⚡ Auto Ambil / Trigger Prompt", Config.AutoPrompt, function()
+    makeToggleCard(100, "⚡ Auto Ambil / Trigger Prompt", Config.AutoPrompt, function()
         Config.AutoPrompt = not Config.AutoPrompt
         return Config.AutoPrompt
     end)
 
-    makeToggleCard(192, "↩️ Auto Balik ke Tempat Awal (Kado Habis)", Config.AutoReturn, function()
-        Config.AutoReturn = not Config.AutoReturn
-        return Config.AutoReturn
+    makeToggleCard(146, "⏳ Tunggu Kado Jatuh Dulu", Config.WaitLanding, function()
+        Config.WaitLanding = not Config.WaitLanding
+        return Config.WaitLanding
     end)
 
     -- Card Log Status
-    local logCard = createModernCard(page, 62, 238)
+    local logCard = createModernCard(page, 62, 192)
     local logTitle = Instance.new("TextLabel")
     logTitle.Size = UDim2.new(1, -24, 0, 14)
     logTitle.Position = UDim2.new(0, 12, 0, 6)
