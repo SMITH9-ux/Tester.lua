@@ -4282,6 +4282,13 @@ local KadoSantaHub = (function()
         BoardPerKado   = false, -- false = ambil kado tanpa traktor, naik traktor SETELAH semua kado terambil
         AllTakenDelay  = 2.0,   -- jeda tanpa kado tersisa sebelum dianggap "semua terambil" lalu naik traktor (detik)
         ExpectedCount  = 100,   -- total kado maksimal; bila sudah segini kado terambil & tidak ada sisa, langsung naik traktor
+        MaxTries       = 2,     -- maks siklus loop untuk 1 kado; lewat ini kado dilewati agar tidak memblokir naik traktor
+        ExactTP        = true,  -- TP persis di posisi kado (tanpa jitter anti-detect & tanpa offset tinggi)
+        TpOffset       = Vector3.new(0, 0, 0), -- offset tambahan dari posisi kado bila perlu (X, Y, Z)
+        LoopUntilTaken = true,  -- ulang TP + ambil terus sampai kado benar-benar terambil
+        LoopRetryInterval = 0.6, -- jeda antar pengulangan TP + ambil (detik)
+        LoopMaxTime    = 20,    -- batas aman loop untuk 1 kado (detik)
+        BoardForceAfter = 12,   -- naik traktor paksa bila sudah segini lama (detik) sejak kado terakhir terambil
         RescanInterval = 3,     -- scan ulang Workspace untuk mendeteksi semua kado yang spawn (detik)
         DefaultNameGrace = 4,   -- batas tunggu nama kado default (bila event tanpa nama) muncul di Workspace (detik)
         BoardBackoff   = 0.3,   -- jeda tambahan antar percobaan naik (detik x nomor percobaan)
@@ -4294,6 +4301,8 @@ local KadoSantaHub = (function()
         DetectedCount = 0,
         TakenCount    = 0,
         LastKado      = "-",
+        LastTakenAt   = 0,     -- waktu kado terakhir terambil (event / konfirmasi)
+        BoardedAt     = 0,     -- nilai TakenCount saat terakhir naik traktor (awal gelombang)
         ForceScan     = false, -- true = scan Workspace sekarang juga (dipicu event tanpa nama)
         WaveTaken     = 0,     -- jumlah kado yang sudah terambil di gelombang ini
         Pending       = nil,   -- { obj, before } kado terakhir yang belum terkonfirmasi terambil
@@ -4586,6 +4595,7 @@ local KadoSantaHub = (function()
                         State.QueuedAt[n] = nil
                     end
                     State.TakenCount += 1
+                    State.LastTakenAt = os.clock()
                     dbg("KadoDiambil diterima (#" .. tostring(State.TakenCount) .. ")")
                     State.LastStatus = (#names > 0)
                         and ("Kado diambil: " .. table.concat(names, ", "))
@@ -4751,6 +4761,35 @@ local KadoSantaHub = (function()
         return nil
     end
 
+    -- Posisi paling akurat untuk kado: part pemilik ProximityPrompt, lalu part utama, lalu pivot
+    local function getTargetPos(obj, fallback)
+        local prompt = obj:IsA("ProximityPrompt") and obj or obj:FindFirstChildWhichIsA("ProximityPrompt", true)
+        if prompt then
+            local par = prompt.Parent
+            if par and par:IsA("BasePart") then return par.Position end
+            if par and par:IsA("Attachment") then return par.WorldPosition end
+        end
+        local part = obj:IsA("BasePart") and obj
+            or (obj:IsA("Model") and obj.PrimaryPart)
+            or obj:FindFirstChildWhichIsA("BasePart", true)
+        if part then return part.Position end
+        return getObjPos(obj) or fallback
+    end
+
+    -- TP persis ke posisi kado (tanpa jitter anti-detect dan tanpa offset +3 studs)
+    local function exactTeleport(pos)
+        local char = LocalPlayer.Character
+        local hrp = char and char:FindFirstChild("HumanoidRootPart")
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+        if not hrp then return end
+        if hum and hum.Sit then hum.Sit = false end
+        pcall(function()
+            hrp.AssemblyLinearVelocity = Vector3.zero
+            hrp.AssemblyAngularVelocity = Vector3.zero
+            hrp.CFrame = CFrame.new(pos + Config.TpOffset)
+        end)
+    end
+
     -- Pindah ke posisi kado: kalau duduk di traktor, traktornya yang dipindah
     local function moveToKado(pos, tractor)
         if tractor and tractor.Parent then
@@ -4761,7 +4800,7 @@ local KadoSantaHub = (function()
                 return
             end
         end
-        safeTeleport(pos)
+        if Config.ExactTP then exactTeleport(pos) else safeTeleport(pos) end
     end
 
     -- Balik ke posisi asal lalu hapus penanda
@@ -4806,10 +4845,11 @@ local KadoSantaHub = (function()
     -- Tunggu kado terambil. Return (true/false, alasan)
     -- Prioritas: event KadoDiambil. Objek hilang dipakai bila listener event tidak terpasang,
     -- atau bila event tidak datang dalam EventGrace detik setelah objek hilang.
-    local function waitTaken(obj, before)
+    local function waitTaken(obj, before, maxWait)
         local t0 = os.clock()
         local goneAt = nil
-        while os.clock() - t0 < Config.PickupWait and State.Running do
+        local limit = maxWait or Config.PickupWait
+        while os.clock() - t0 < limit and State.Running do
             if State.TakenCount > before then return true, "event KadoDiambil" end
             if not obj.Parent then
                 goneAt = goneAt or os.clock()
@@ -4837,6 +4877,7 @@ local KadoSantaHub = (function()
             local lastActivity = os.clock()
             local lastAP = 0
             local lastScan = 0
+            local lastBoardLog = 0
             while State.Running and isScriptRunning do
                 local foundAny, waitingAny = false, false
                 local now = os.clock()
@@ -4869,7 +4910,10 @@ local KadoSantaHub = (function()
                     local t = landTrack[obj]
                     local n = os.clock()
                     if t and n < t.nextTry then return end
-                    if t then t.nextTry = n + Config.RetryCooldown end
+                    if t then
+                        t.nextTry = n + Config.RetryCooldown
+                        t.tries = (t.tries or 0) + 1
+                    end
                     State.LastStatus = "Mendarat! TP ke " .. label .. "..."
                     cb.update()
                     -- Kado sebelumnya belum terambil? Tunggu dulu sebelum naik traktor lagi
@@ -4884,36 +4928,55 @@ local KadoSantaHub = (function()
 
                     saveOrigin()
                     lastActivity = os.clock()
+                    local tpos = getTargetPos(obj, pos)
                     -- Mode default: ambil kado tanpa traktor, naik traktor setelah SEMUA kado terambil
                     local tractor = nil
                     if Config.AutoTraktor and Config.BoardPerKado then
                         tractor = ensureOnTraktor()
                     end
-                    preloadArea(pos)
-                    moveToKado(pos, tractor)
+                    preloadArea(tpos)
+                    moveToKado(tpos, tractor)
                     task.wait(Config.TpSettleDelay)
 
                     -- Terlempar/lepas dari kursi setelah pindah? naik ulang lalu pindah lagi
                     if Config.AutoTraktor and tractor and not seatedOn(tractor) then
                         dbg("Lepas dari traktor setelah pindah ke " .. label .. ", naik ulang")
                         tractor = ensureOnTraktor()
-                        preloadArea(pos)
-                    moveToKado(pos, tractor)
+                        preloadArea(tpos)
+                        moveToKado(tpos, tractor)
                         task.wait(Config.TpSettleDelay)
                     end
                     dbg(string.format("%s: duduk di traktor = %s", label, tostring(seatedOn(tractor))))
                     local takenBefore = State.TakenCount
-                    interactKado(obj)
+                    local taken, why = false, "-"
+                    local loopStart = os.clock()
+                    local round = 0
 
-                    -- Tunggu kado benar-benar terambil (objek hilang / event KadoDiambil)
-                    local taken = false
-                    if Config.WaitTakenBeforeBoard or (Config.AutoReturn and Config.ReturnPerKado) then
-                        State.LastStatus = "Menunggu " .. label .. " terambil..."
+                    -- LOOP: TP persis di kado -> ambil -> cek terambil; ulangi sampai terambil
+                    repeat
+                        round += 1
+                        if round > 1 then
+                            -- ikuti posisi kado terbaru, TP ulang persis di kado
+                            tpos = getTargetPos(obj, tpos)
+                            moveToKado(tpos, tractor)
+                            task.wait(Config.TpSettleDelay)
+                        end
+                        State.LastStatus = string.format("Ambil %s (percobaan %d)...", label, round)
                         cb.update()
-                        local why
-                        taken, why = waitTaken(obj, takenBefore)
-                        dbg(label .. " terambil = " .. tostring(taken) .. " (" .. why .. ")")
-                    end
+                        interactKado(obj)
+
+                        taken, why = waitTaken(obj, takenBefore, Config.LoopRetryInterval)
+                        if taken then break end
+                        if not obj.Parent then
+                            -- objek hilang: beri kesempatan event KadoDiambil datang untuk konfirmasi
+                            taken, why = waitTaken(obj, takenBefore, Config.EventGrace + 0.3)
+                            break
+                        end
+                    until not Config.LoopUntilTaken or not State.Running or not isScriptRunning
+                        or (os.clock() - loopStart) >= Config.LoopMaxTime
+
+                    dbg(string.format("%s terambil = %s (%s) setelah %d percobaan, %.1fs",
+                        label, tostring(taken), why, round, os.clock() - loopStart))
 
                     -- 1 kado diambil -> balik ke posisi awal, lalu lanjut kado berikutnya
                     if Config.AutoReturn and Config.ReturnPerKado then
@@ -4928,6 +4991,7 @@ local KadoSantaHub = (function()
                         State.QueuedAt[label] = nil
                         State.Pending = nil
                         State.WaveTaken += 1
+                        State.LastTakenAt = os.clock()
                         lastActivity = os.clock()
                         spawned[obj] = nil
                         if Config.BoardPerKado then
@@ -4936,6 +5000,13 @@ local KadoSantaHub = (function()
                         end
                     else
                         State.Pending = { obj = obj, before = takenBefore }
+                        -- terlalu sering gagal -> lewati kado ini supaya tidak memblokir proses selanjutnya
+                        if t and (t.tries or 0) >= Config.MaxTries then
+                            dbg(label .. " gagal terambil " .. t.tries .. "x, dilewati")
+                            takenObjs[obj] = os.clock()
+                            spawned[obj] = nil
+                            State.Pending = nil
+                        end
                     end
                 end
 
@@ -5008,25 +5079,34 @@ local KadoSantaHub = (function()
                 end
 
                 -- Semua kado sudah terambil -> naik traktor (setelah balik ke posisi awal)
-                if Config.AutoTraktor and not Config.BoardPerKado and State.WaveTaken > 0
-                    and not State.ReturnCFrame and not foundAny and not waitingAny
-                    and next(State.ActiveQueue) == nil then
-                    local remaining = false
+                local waveCount = math.max(State.WaveTaken, State.TakenCount - State.BoardedAt)
+                if Config.AutoTraktor and not Config.BoardPerKado and waveCount > 0 and not State.ReturnCFrame then
+                    local remaining = 0
                     for o in pairs(spawned) do
-                        if o.Parent and not isTaken(o) then remaining = true break end
+                        if o.Parent and not isTaken(o) then remaining += 1 end
                     end
+                    local busy = foundAny or waitingAny or next(State.ActiveQueue) ~= nil or remaining > 0
                     local idle = os.clock() - lastActivity
-                    if not remaining and (idle >= Config.AllTakenDelay or State.WaveTaken >= Config.ExpectedCount) then
-                        local count = State.WaveTaken
+                    local sinceTake = os.clock() - State.LastTakenAt
+                    local ready = (not busy and (idle >= Config.AllTakenDelay or waveCount >= Config.ExpectedCount))
+                        or sinceTake >= Config.BoardForceAfter
+
+                    if ready then
                         State.WaveTaken = 0
-                        State.LastStatus = "Semua kado terambil (" .. count .. "), naik traktor..."
-                        dbg(State.LastStatus)
+                        State.BoardedAt = State.TakenCount
+                        State.LastStatus = "Semua kado terambil (" .. waveCount .. "), naik traktor..."
+                        dbg(State.LastStatus .. (busy and " [paksa: sisa/antrean masih ada]" or ""))
                         cb.update()
                         local t = ensureOnTraktor()
                         State.LastStatus = t and "Semua kado terambil. Sudah naik traktor."
                             or "Semua kado terambil, tapi gagal naik traktor."
                         dbg(State.LastStatus)
                         cb.update()
+                    elseif os.clock() - lastBoardLog >= 3 then
+                        lastBoardLog = os.clock()
+                        dbg(string.format("Belum naik traktor: terambil=%d sisaObjek=%d antrean=%d foundAny=%s waiting=%s idle=%.1fs sejakAmbil=%.1fs",
+                            waveCount, remaining, (function() local c = 0 for _ in pairs(State.ActiveQueue) do c += 1 end return c end)(),
+                            tostring(foundAny), tostring(waitingAny), idle, sinceTake))
                     end
                 end
 
@@ -5046,6 +5126,7 @@ local KadoSantaHub = (function()
         resetLandTrack()
         table.clear(spawned)
         State.WaveTaken = 0
+        State.BoardedAt = State.TakenCount
         if Config.AutoReturn then pcall(returnToOrigin) end
         State.ReturnCFrame = nil
         State.LastStatus = "Stopped"
