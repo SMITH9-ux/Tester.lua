@@ -1895,10 +1895,10 @@ local TernakHub = (function()
         ModelName = "Traktor_Kotoran", -- nama/id model di workspace.KendaraanTraktor (nama persis, atau awalan + ID kita)
         -- Profil rute (satu aktif sekali waktu karena memakai traktor yang sama):
         Profiles = {
-            { -- 1: rute awal, Kandang_1 .. Kandang_4
+            { -- 1: rute awal dinonaktifkan; Plot/Kandang 1-3 dihapus
                 Name = "Rute",
-                KandangNames = { "Kandang_1", "Kandang_2", "Kandang_3", "Kandang_4" },
-                KandangSelected = { true, true, true, true }, -- diubah lewat tombol di tab Ternak
+                KandangNames = {},
+                KandangSelected = {},
                 PlotKeywords = {}
             },
             { -- 2: rute Plot 8, Kandang_1 .. Kandang_8
@@ -2888,6 +2888,19 @@ local TernakHub = (function()
     -- Target: objek bernama "Kotoran_Kambing__Kotoran"
     -- Kotoran yang terdeteksi didatangi lebih dulu oleh Setir Rute (bila aktif)
     -- ========================================================
+    -- Event client yang diberikan: dipicu saat traktor mencapai target.
+    local KotoranDiambilEvent
+    pcall(function()
+        KotoranDiambilEvent = ReplicatedStorage
+            :WaitForChild("NKSystem", 5)
+            :WaitForChild("Packages", 5)
+            :WaitForChild("Knit", 5)
+            :WaitForChild("Services", 5)
+            :WaitForChild("TernakService", 5)
+            :WaitForChild("RE", 5)
+            :WaitForChild("KotoranDiambil", 5)
+    end)
+
     local DungConfig = {
         TargetName = "Kotoran_Kambing__Kotoran",
         FuzzyPrefix = "kotoran_kambing", -- cadangan bila nama persis tidak ada (mis. ada angka/ID tambahan). "" = nonaktif
@@ -2930,7 +2943,11 @@ local TernakHub = (function()
                     quality = 1
                 end
 
-                if quality > 0 then
+                -- Target hanya kotoran di dalam parent "KotoranKristal".
+                local parentName = obj.Parent and string.lower(obj.Parent.Name) or ""
+                local correctParent = parentName == "kotorankristal"
+
+                if quality > 0 and correctParent then
                     local recent = DungState.Recent[obj]
                     if not (recent and now - recent < DungConfig.RetryCooldown) then
                         local pos = objPosition(obj)
@@ -3016,7 +3033,7 @@ local TernakHub = (function()
     end
 
     -- ========================================================
-    -- AUTO SETIR TRAKTOR KE KANDANG (PILIHAN Kandang_1 .. Kandang_4)
+    -- AUTO SETIR TRAKTOR KE KANDANG (rute awal Plot/Kandang 1-3 dihapus)
     -- Prioritas: kotoran terdeteksi > kandang terpilih (berurutan)
     -- ========================================================
     local RouteState = {
@@ -3229,6 +3246,15 @@ local TernakHub = (function()
                     local dt = RunService.Heartbeat:Wait()
                     if stepToward(model, dt, goal, DungConfig.ArriveDistance) then
                         DungState.Recent[obj] = os.clock()
+
+                        -- Mengikuti event client yang disediakan pengguna.
+                        -- firesignal hanya tersedia pada executor tertentu.
+                        if KotoranDiambilEvent and typeof(firesignal) == "function" then
+                            pcall(function()
+                                firesignal(KotoranDiambilEvent.OnClientEvent, true)
+                            end)
+                        end
+
                         DungState.Target = nil
                         DungState.Collected += 1
                         cb.dung()
