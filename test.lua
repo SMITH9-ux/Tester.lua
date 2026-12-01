@@ -3392,6 +3392,11 @@ local TernakHub = (function()
         startMasukkanWorker = startMasukkanWorker, stopMasukkanWorker = stopMasukkanWorker,
         readTraktorTank = readTraktorTank,
         findDriveTraktor = findDriveTraktor,
+        boardTraktor = boardTraktor,
+        driveTraktor = driveTraktor,
+        spawnTraktor = spawnTraktor,
+        startDriving = startDriving,
+        isSeatedIn = isSeatedIn,
         TraktorState = TraktorState,
         startTraktorSpawnWorker = startTraktorSpawnWorker, stopTraktorSpawnWorker = stopTraktorSpawnWorker,
         startTraktorDriveWorker = startTraktorDriveWorker, stopTraktorDriveWorker = stopTraktorDriveWorker,
@@ -3686,11 +3691,18 @@ local JamAjaibHub = (function()
     }
 
     -- ====================================================
-    -- BLOKIR NOTIF "Bukan Rumah" (muncul saat Jam Ajaib kena bukan rumah kos)
+    -- BLOKIR NOTIF "Bukan Rumah" & "Belum Ada Penyewa" (notif gagal Jam Ajaib)
     -- Handler notif asli dibungkus: notif lain tetap tampil normal.
     -- ====================================================
     do
-        local BLOCKED_TITLES = { ["Bukan Rumah"] = true }
+        local BLOCKED_TITLES = {
+            ["bukan rumah"] = true,
+            ["belum ada penyewa"] = true, -- "Jam Ajaib cuma bekerja di rumah yang sedang disewa."
+        }
+        local function isBlockedTitle(title)
+            if type(title) ~= "string" then return false end
+            return BLOCKED_TITLES[string.lower((title:gsub("^%s+", ""):gsub("%s+$", "")))] == true
+        end
         local okEv, NotifyEvent = pcall(function()
             return ReplicatedStorage.NKSystem.Packages.Knit.Services.MoneyService.RE.Notify
         end)
@@ -3702,7 +3714,7 @@ local JamAjaibHub = (function()
                     if type(fn) == "function" then
                         pcall(function() c:Disable() end)
                         NotifyEvent.OnClientEvent:Connect(function(title, ...)
-                            if BLOCKED_TITLES[title] then return end
+                            if isBlockedTitle(title) then return end
                             return fn(title, ...)
                         end)
                     end
@@ -4238,9 +4250,15 @@ local KadoSantaHub = (function()
         WatchWorkspace = true,  -- deteksi langsung kado baru yang muncul di Workspace
         Debug          = true,  -- print argumen event & remote ke console (F9)
         AutoReturn     = true,  -- balik otomatis ke posisi semula setelah selesai ambil kado
-        ReturnDelay    = 1.0,   -- jeda setelah SEMUA kado habis sebelum balik (detik)
-        ExpectedCount  = 6,     -- jumlah kado per gelombang (Kado_1 .. Kado_6)
-        ReturnTimeout  = 15,    -- bila tidak ada kado lagi selama ini (detik), balik walau belum 6 habis
+        ReturnDelay    = 1.0,   -- jeda tanpa aktivitas kado sebelum balik (dipakai bila ReturnPerKado = false)
+        ReturnPerKado  = true,  -- true = tiap 1 kado diambil langsung balik ke posisi awal, lalu lanjut kado berikutnya
+        PickupWait     = 4.0,   -- batas tunggu kado terambil sebelum lanjut (detik)
+        WaitTakenBeforeBoard = true, -- tunggu kado terambil dulu, baru naik traktor / lanjut ke kado berikutnya
+        BoardAfterTakenDelay = 0.3,  -- jeda singkat setelah kado terambil sebelum naik traktor lagi (detik)
+        AutoTraktor    = true,  -- naik traktor dulu saat mengambil kado (traktor dipindah ke kado)
+        StayOnTraktor  = true,  -- tetap duduk di traktor selama & setelah ambil kado (tidak turun saat balik)
+        AutoSpawnTraktor = true, -- spawn traktor otomatis bila belum ada
+        BoardTries     = 3,     -- jumlah percobaan naik traktor
     }
 
     local State = {
@@ -4250,9 +4268,9 @@ local KadoSantaHub = (function()
         DetectedCount = 0,
         TakenCount    = 0,
         LastKado      = "-",
-        Done          = {},    -- [nomorKado] = true (kado yang sudah habis/diambil di gelombang ini)
-        Tracked       = {},    -- [nomorKado] = objek kado yang sedang dipantau
-        SessionTaken  = 0,     -- jumlah event KadoDiambil di gelombang ini
+        Pending       = nil,   -- { obj, before } kado terakhir yang belum terkonfirmasi terambil
+        ReturnTraktorCF = nil, -- posisi traktor sebelum dipakai ambil kado
+        WasSeated     = false, -- apakah karakter sudah duduk di traktor sebelum mulai
         ReturnCFrame  = nil,   -- posisi sebelum TP pertama ke kado (tujuan auto balik)
         LastHintPos   = nil,   -- posisi dari argumen event (bila ada) untuk memancing streaming
         LastStatus    = "Idle. Menunggu kado jatuh dari Santa...",
@@ -4423,31 +4441,6 @@ local KadoSantaHub = (function()
         end
     end
 
-    local function kadoNum(name)
-        local n = tostring(name):match("%d+")
-        return n and tonumber(n) or nil
-    end
-
-    local function markDone(name)
-        local n = kadoNum(name)
-        if n then
-            State.Done[n] = true
-            State.Tracked[n] = nil
-        end
-    end
-
-    local function countDone()
-        local c = 0
-        for _ in pairs(State.Done) do c += 1 end
-        return math.max(c, State.SessionTaken)
-    end
-
-    local function resetSession()
-        State.Done = {}
-        State.Tracked = {}
-        State.SessionTaken = 0
-    end
-
     local function enqueue(name)
         if not State.ActiveQueue[name] then
             State.DetectedCount += 1
@@ -4492,9 +4485,7 @@ local KadoSantaHub = (function()
                     for _, n in ipairs(names) do
                         State.ActiveQueue[n] = nil
                         State.QueuedAt[n] = nil
-                        markDone(n)
                     end
-                    State.SessionTaken += 1
                     State.TakenCount += 1
                     State.LastStatus = (#names > 0)
                         and ("Kado diambil: " .. table.concat(names, ", "))
@@ -4550,26 +4541,133 @@ local KadoSantaHub = (function()
         return char and char:FindFirstChild("HumanoidRootPart")
     end
 
+    local function getTraktor()
+        local ok, m = pcall(TernakHub.findDriveTraktor)
+        if ok and m and m.Parent then return m end
+        return nil
+    end
+
+    local function zeroVelocity(model)
+        local root = model.PrimaryPart or model:FindFirstChildWhichIsA("BasePart", true)
+        if root then
+            pcall(function()
+                root.AssemblyLinearVelocity = Vector3.zero
+                root.AssemblyAngularVelocity = Vector3.zero
+            end)
+        end
+    end
+
     -- Simpan posisi asal sekali (sebelum TP pertama ke kado)
     local function saveOrigin()
         if not Config.AutoReturn or State.ReturnCFrame then return end
         local hrp = getHRP()
-        if hrp then State.ReturnCFrame = hrp.CFrame end
+        if not hrp then return end
+        State.ReturnCFrame = hrp.CFrame
+        State.ReturnTraktorCF = nil
+        State.WasSeated = false
+        local tractor = getTraktor()
+        if tractor then
+            State.ReturnTraktorCF = tractor:GetPivot()
+            local okSeat, seated = pcall(TernakHub.isSeatedIn, tractor)
+            State.WasSeated = okSeat and seated == true
+        end
+    end
+
+    -- Naik traktor bila belum duduk. Return model traktor bila sudah duduk, selain itu nil
+    -- Urutan: (spawn bila belum ada) -> TP & duduk -> MulaiMengemudi (sama seperti Auto Mengemudi)
+    local function ensureOnTraktor()
+        if not Config.AutoTraktor then return nil end
+
+        local tractor = getTraktor()
+        if not tractor and Config.AutoSpawnTraktor then
+            State.LastStatus = "Spawn traktor..."
+            cb.update()
+            dbg("Traktor belum ada, spawn...")
+            pcall(TernakHub.spawnTraktor)
+            local w = 0
+            while not tractor and w < 5 do
+                task.wait(0.25)
+                w += 0.25
+                tractor = getTraktor()
+            end
+        end
+        if not tractor then
+            State.LastStatus = "Traktor tidak ditemukan, TP biasa ke kado..."
+            warn("[KadoSanta] Traktor tidak ditemukan di workspace.KendaraanTraktor (nyalakan Auto Spawn Traktor di tab Ternak)")
+            return nil
+        end
+
+        local function seated()
+            local ok, r = pcall(TernakHub.isSeatedIn, tractor)
+            return ok and r == true
+        end
+        if seated() then return tractor end
+
+        for i = 1, Config.BoardTries do
+            if not State.Running or not tractor.Parent then break end
+            State.LastStatus = "Naik traktor (" .. i .. "/" .. Config.BoardTries .. ")..."
+            cb.update()
+            dbg("Naik traktor percobaan " .. i .. ": " .. tractor.Name)
+
+            pcall(TernakHub.boardTraktor, tractor)   -- TP ke traktor & duduk
+            if seated() then return tractor end
+
+            pcall(TernakHub.driveTraktor, tractor)   -- picu MulaiMengemudi (game bisa menaikkan pemain dari sini)
+            task.wait(0.4)
+            if seated() then return tractor end
+        end
+
+        warn("[KadoSanta] Gagal naik traktor " .. tractor.Name .. ", lanjut TP biasa ke kado")
+        State.LastStatus = "Gagal naik traktor, TP biasa ke kado..."
+        return nil
+    end
+
+    -- Pindah ke posisi kado: kalau duduk di traktor, traktornya yang dipindah
+    local function moveToKado(pos, tractor)
+        if tractor and tractor.Parent then
+            local okSeat, seated = pcall(TernakHub.isSeatedIn, tractor)
+            if okSeat and seated then
+                tractor:PivotTo(CFrame.new(pos + Vector3.new(0, 2.5, 0)))
+                zeroVelocity(tractor)
+                return
+            end
+        end
+        safeTeleport(pos)
     end
 
     -- Balik ke posisi asal lalu hapus penanda
     local function returnToOrigin()
         local cf = State.ReturnCFrame
         if not cf then return end
+        local tcf = State.ReturnTraktorCF
+        local wasSeated = State.WasSeated
         State.ReturnCFrame = nil
-        resetSession()
-        local hrp = getHRP()
-        if not hrp then return end
-        pcall(function()
-            hrp.AssemblyLinearVelocity = Vector3.zero
-            hrp.AssemblyAngularVelocity = Vector3.zero
-            hrp.CFrame = cf
-        end)
+        State.ReturnTraktorCF = nil
+        State.WasSeated = false
+
+        -- Kembalikan traktor ke tempat semula (bila tadi dipakai)
+        local tractor = Config.AutoTraktor and getTraktor() or nil
+        local stillSeated = false
+        if tractor and tcf then
+            local okSeat, seated = pcall(TernakHub.isSeatedIn, tractor)
+            if okSeat and seated then
+                stillSeated = true
+                pcall(function() tractor:PivotTo(tcf) end)
+                zeroVelocity(tractor)
+            end
+        end
+
+        -- Karakter: tetap di traktor (tidak turun) bila StayOnTraktor / sudah duduk dari awal,
+        -- selain itu balik ke posisi asal
+        if not (stillSeated and (wasSeated or Config.StayOnTraktor)) then
+            local hrp = getHRP()
+            if not hrp then return end
+            pcall(function()
+                hrp.AssemblyLinearVelocity = Vector3.zero
+                hrp.AssemblyAngularVelocity = Vector3.zero
+                hrp.CFrame = cf
+            end)
+        end
         State.LastStatus = "Selesai ambil kado, balik ke posisi semula."
         dbg(State.LastStatus)
         cb.update()
@@ -4598,8 +4696,6 @@ local KadoSantaHub = (function()
                 local function handle(obj, pos, label)
                     foundAny = true
                     State.LastKado = label
-                    local num = kadoNum(obj.Name) or kadoNum(label)
-                    if num and not State.Done[num] then State.Tracked[num] = obj end
                     if not hasLanded(obj, pos) then
                         waitingAny = true
                         State.LastStatus = "Menunggu " .. label .. " selesai jatuh..."
@@ -4612,11 +4708,56 @@ local KadoSantaHub = (function()
                     if t then t.nextTry = n + Config.RetryCooldown end
                     State.LastStatus = "Mendarat! TP ke " .. label .. "..."
                     cb.update()
+                    -- Kado sebelumnya belum terambil? Tunggu dulu sebelum naik traktor lagi
+                    local pend = State.Pending
+                    if Config.WaitTakenBeforeBoard and pend and pend.obj ~= obj
+                        and pend.obj.Parent and State.TakenCount <= pend.before then
+                        State.LastStatus = "Menunggu kado sebelumnya terambil dulu..."
+                        cb.update()
+                        local tw = os.clock()
+                        while os.clock() - tw < Config.PickupWait and State.Running
+                            and pend.obj.Parent and State.TakenCount <= pend.before do
+                            task.wait(0.05)
+                        end
+                    end
+                    State.Pending = nil
+
                     saveOrigin()
                     lastActivity = os.clock()
-                    safeTeleport(pos)
+                    local tractor = ensureOnTraktor()
+                    moveToKado(pos, tractor)
                     task.wait(Config.TpSettleDelay)
+                    local takenBefore = State.TakenCount
                     interactKado(obj)
+
+                    -- Tunggu kado benar-benar terambil (objek hilang / event KadoDiambil)
+                    local taken = false
+                    if Config.WaitTakenBeforeBoard or (Config.AutoReturn and Config.ReturnPerKado) then
+                        State.LastStatus = "Menunggu " .. label .. " terambil..."
+                        cb.update()
+                        local t0 = os.clock()
+                        while os.clock() - t0 < Config.PickupWait and State.Running do
+                            if not obj.Parent or State.TakenCount > takenBefore then
+                                taken = true
+                                break
+                            end
+                            task.wait(0.05)
+                        end
+                    end
+
+                    -- 1 kado diambil -> balik ke posisi awal, lalu lanjut kado berikutnya
+                    if Config.AutoReturn and Config.ReturnPerKado then
+                        returnToOrigin()
+                        lastActivity = os.clock()
+                    end
+
+                    if taken then
+                        State.Pending = nil
+                        -- kado terambil -> jeda singkat, baru naik traktor lagi untuk kado berikutnya
+                        task.wait(Config.BoardAfterTakenDelay)
+                    else
+                        State.Pending = { obj = obj, before = takenBefore }
+                    end
                 end
 
                 -- 1. Prioritas kado dari event KadoJatuh / watcher
@@ -4628,13 +4769,11 @@ local KadoSantaHub = (function()
                         if not obj.Parent then
                             State.ActiveQueue[kadoName] = nil
                             State.QueuedAt[kadoName] = nil
-                            markDone(kadoName)
                         end
                     elseif now - (State.QueuedAt[kadoName] or now) > Config.QueueGrace then
                         -- Sudah lama tidak muncul di Workspace -> buang dari antrean
                         State.ActiveQueue[kadoName] = nil
                         State.QueuedAt[kadoName] = nil
-                        markDone(kadoName)
                     else
                         -- Event sudah datang tapi objek belum ada di client (replikasi/streaming)
                         waitingAny = true
@@ -4656,28 +4795,12 @@ local KadoSantaHub = (function()
                 end
 
                 -- Auto balik: tidak ada kado tersisa & sudah diam selama ReturnDelay
-                -- Kado yang objeknya sudah hilang dari Workspace = habis
-                for num, tobj in pairs(State.Tracked) do
-                    if not tobj.Parent then
-                        State.Done[num] = true
-                        State.Tracked[num] = nil
-                    end
-                end
-
                 if State.ReturnCFrame then
                     local busy = foundAny or waitingAny or next(State.ActiveQueue) ~= nil
                     if busy then
                         lastActivity = os.clock()
-                    else
-                        local idle = os.clock() - lastActivity
-                        local done = countDone()
-                        if done >= Config.ExpectedCount then
-                            if idle >= Config.ReturnDelay then returnToOrigin() end
-                        else
-                            State.LastStatus = string.format("Kado habis %d/%d, menunggu sisanya jatuh...", done, Config.ExpectedCount)
-                            cb.update()
-                            if idle >= Config.ReturnTimeout then returnToOrigin() end
-                        end
+                    elseif os.clock() - lastActivity >= Config.ReturnDelay then
+                        returnToOrigin()
                     end
                 end
 
@@ -4697,7 +4820,6 @@ local KadoSantaHub = (function()
         resetLandTrack()
         if Config.AutoReturn then pcall(returnToOrigin) end
         State.ReturnCFrame = nil
-        resetSession()
         State.LastStatus = "Stopped"
         cb.update()
     end
@@ -7617,8 +7739,13 @@ local KadoSantaPage = (function()
         return Config.AutoReturn
     end)
 
+    makeToggleCard(238, "🚜 Auto Naik Traktor Saat Ambil Kado", Config.AutoTraktor, function()
+        Config.AutoTraktor = not Config.AutoTraktor
+        return Config.AutoTraktor
+    end)
+
     -- Card Log Status
-    local logCard = createModernCard(page, 62, 238)
+    local logCard = createModernCard(page, 56, 284)
     local logTitle = Instance.new("TextLabel")
     logTitle.Size = UDim2.new(1, -24, 0, 14)
     logTitle.Position = UDim2.new(0, 12, 0, 6)
@@ -7631,7 +7758,7 @@ local KadoSantaPage = (function()
     logTitle.Parent = logCard
 
     local logDesc = Instance.new("TextLabel")
-    logDesc.Size = UDim2.new(1, -24, 0, 36)
+    logDesc.Size = UDim2.new(1, -24, 0, 30)
     logDesc.Position = UDim2.new(0, 12, 0, 22)
     logDesc.BackgroundTransparency = 1
     logDesc.Font = Enum.Font.Gotham
