@@ -4275,6 +4275,9 @@ local KadoSantaHub = (function()
         StayOnTraktor  = true,  -- tetap duduk di traktor selama & setelah ambil kado (tidak turun saat balik)
         AutoSpawnTraktor = true, -- spawn traktor otomatis bila belum ada
         BoardTries     = 5,     -- jumlah percobaan naik traktor
+        AntiPause      = true,  -- cegah "Gameplay Paused" (nonaktifkan pause streaming + preload area sebelum TP)
+        PreloadTimeout = 0.8,   -- batas tunggu area ter-stream sebelum TP (detik)
+        TakenIgnoreTime = 20,   -- kado yang sudah terambil diabaikan selama ini walau objeknya masih ada (detik)
         BoardBackoff   = 0.3,   -- jeda tambahan antar percobaan naik (detik x nomor percobaan)
     }
 
@@ -4300,9 +4303,48 @@ local KadoSantaHub = (function()
     local debugConns = {}
     local watchConn = nil
     local landTrack = setmetatable({}, { __mode = "k" }) -- [obj] = { pos, stableSince, firstSeen, nextTry }
+    local takenObjs = setmetatable({}, { __mode = "k" }) -- [obj] = os.clock() saat terkonfirmasi terambil
+
+    -- Kado yang sudah terambil tidak boleh di-TP lagi (objeknya kadang masih tersisa di Workspace)
+    local function isTaken(obj)
+        local t = takenObjs[obj]
+        return t ~= nil and (os.clock() - t) < Config.TakenIgnoreTime
+    end
 
     local function dbg(msg)
         if Config.Debug then print("[KadoSanta] " .. msg) end
+    end
+
+    -- ====================================================
+    -- ANTI GAMEPLAY PAUSE
+    -- "Gameplay Paused" muncul saat StreamingEnabled & karakter pindah jauh ke area yang
+    -- belum ter-load (mode PauseOutsideLoadedArea). Dua lapis pencegahan:
+    --  1. Set StreamingIntegrityMode = Disabled (pcall + sethiddenproperty bila perlu)
+    --  2. Preload area tujuan (RequestStreamAroundAsync) sebelum TP / pindah traktor
+    -- ====================================================
+    local function setWorkspaceProp(name, value)
+        local ok = pcall(function() Workspace[name] = value end)
+        if not ok and typeof(sethiddenproperty) == "function" then
+            ok = pcall(sethiddenproperty, Workspace, name, value)
+        end
+        return ok
+    end
+
+    local function applyAntiPause()
+        if not Config.AntiPause then return end
+        pcall(function()
+            setWorkspaceProp("StreamingIntegrityMode", Enum.StreamingIntegrityMode.Disabled)
+        end)
+        setWorkspaceProp("GameplayPaused", false)
+    end
+
+    local function preloadArea(pos)
+        if not Config.AntiPause or not pos then return end
+        local okS, streaming = pcall(function() return Workspace.StreamingEnabled end)
+        if not (okS and streaming) then return end
+        pcall(function()
+            LocalPlayer:RequestStreamAroundAsync(pos, Config.PreloadTimeout)
+        end)
     end
 
     local function isKadoName(name)
@@ -4380,7 +4422,7 @@ local KadoSantaHub = (function()
         local lname = string.lower(targetName)
         for _, obj in ipairs(Workspace:GetDescendants()) do
             if (obj:IsA("Model") or obj:IsA("BasePart")) and string.lower(obj.Name) == lname
-                and not inCharacter(obj) then
+                and not inCharacter(obj) and not isTaken(obj) then
                 local pos = getObjPos(obj)
                 if pos then
                     return obj, pos
@@ -4395,7 +4437,7 @@ local KadoSantaHub = (function()
         local list = {}
         for _, obj in ipairs(Workspace:GetDescendants()) do
             if (obj:IsA("Model") or obj:IsA("BasePart")) and isKadoName(obj.Name)
-                and not inCharacter(obj) then
+                and not inCharacter(obj) and not isTaken(obj) then
                 -- lewati bagian dalam kado yang namanya juga Kado_N (ambil induk saja)
                 local parent = obj.Parent
                 if not (parent and parent:IsA("Model") and isKadoName(parent.Name)) then
@@ -4691,6 +4733,8 @@ local KadoSantaHub = (function()
         State.ReturnTraktorCF = nil
         State.WasSeated = false
 
+        preloadArea((tcf and tcf.Position) or cf.Position)
+
         -- Kembalikan traktor ke tempat semula (bila tadi dipakai)
         local tractor = Config.AutoTraktor and getTraktor() or nil
         local stillSeated = false
@@ -4742,6 +4786,7 @@ local KadoSantaHub = (function()
 
     local function startWorker()
         State.Running = true
+        applyAntiPause()
         task.spawn(function() pcall(connectEvents) end) -- jangan blok UI bila path remote lambat
         startWatcher()
         if workerThread then return end
@@ -4749,9 +4794,16 @@ local KadoSantaHub = (function()
             local lastRetry = os.clock()
             local lastHintTp = 0
             local lastActivity = os.clock()
+            local lastAP = 0
             while State.Running and isScriptRunning do
                 local foundAny, waitingAny = false, false
                 local now = os.clock()
+
+                -- Terapkan ulang anti gameplay pause berkala (server bisa mengembalikan nilainya)
+                if Config.AntiPause and now - lastAP > 1 then
+                    lastAP = now
+                    applyAntiPause()
+                end
 
                 -- Coba sambungkan ulang listener bila belum terpasang
                 if (not kadoJatuhConn or not kadoDiambilConn) and now - lastRetry > 8 then
@@ -4761,6 +4813,7 @@ local KadoSantaHub = (function()
 
                 -- Proses satu kado: tunggu mendarat -> TP -> ambil. Return true bila ada aksi/penantian
                 local function handle(obj, pos, label)
+                    if isTaken(obj) then return end
                     foundAny = true
                     State.LastKado = label
                     if not hasLanded(obj, pos) then
@@ -4788,6 +4841,7 @@ local KadoSantaHub = (function()
                     saveOrigin()
                     lastActivity = os.clock()
                     local tractor = ensureOnTraktor()
+                    preloadArea(pos)
                     moveToKado(pos, tractor)
                     task.wait(Config.TpSettleDelay)
 
@@ -4795,7 +4849,8 @@ local KadoSantaHub = (function()
                     if Config.AutoTraktor and tractor and not seatedOn(tractor) then
                         dbg("Lepas dari traktor setelah pindah ke " .. label .. ", naik ulang")
                         tractor = ensureOnTraktor()
-                        moveToKado(pos, tractor)
+                        preloadArea(pos)
+                    moveToKado(pos, tractor)
                         task.wait(Config.TpSettleDelay)
                     end
                     dbg(string.format("%s: duduk di traktor = %s", label, tostring(seatedOn(tractor))))
@@ -4819,6 +4874,10 @@ local KadoSantaHub = (function()
                     end
 
                     if taken then
+                        -- tandai terambil: jangan TP ke kado ini lagi & keluarkan dari antrean
+                        takenObjs[obj] = os.clock()
+                        State.ActiveQueue[label] = nil
+                        State.QueuedAt[label] = nil
                         State.Pending = nil
                         -- kado terambil -> jeda singkat, baru naik traktor lagi untuk kado berikutnya
                         task.wait(Config.BoardAfterTakenDelay)
@@ -4848,6 +4907,7 @@ local KadoSantaHub = (function()
                         if State.LastHintPos and now - lastHintTp > 1.5 then
                             lastHintTp = now
                             safeTeleport(State.LastHintPos) -- pancing streaming area kado
+                            State.LastHintPos = nil        -- hanya sekali, jangan TP berulang ke posisi lama
                         end
                         cb.update()
                     end
@@ -7825,8 +7885,13 @@ local KadoSantaPage = (function()
         return Config.AutoTraktor
     end)
 
+    makeToggleCard(284, "🛡 Anti Gameplay Pause", Config.AntiPause, function()
+        Config.AntiPause = not Config.AntiPause
+        return Config.AntiPause
+    end)
+
     -- Card Log Status
-    local logCard = createModernCard(body, 56, 284)
+    local logCard = createModernCard(body, 56, 330)
     local logTitle = Instance.new("TextLabel")
     logTitle.Size = UDim2.new(1, -24, 0, 14)
     logTitle.Position = UDim2.new(0, 12, 0, 6)
@@ -7856,7 +7921,7 @@ local KadoSantaPage = (function()
     -- ========================================================
     local delayHeader = Instance.new("TextLabel")
     delayHeader.Size = UDim2.new(1, -8, 0, 14)
-    delayHeader.Position = UDim2.new(0, 4, 0, 346)
+    delayHeader.Position = UDim2.new(0, 4, 0, 392)
     delayHeader.BackgroundTransparency = 1
     delayHeader.Font = Enum.Font.GothamBold
     delayHeader.Text = "⏱  SETTINGAN DELAY (detik)"
@@ -7936,14 +8001,14 @@ local KadoSantaPage = (function()
         table.insert(delayRefreshers, function() box.Text = string.format("%.2f", Config[key]) end)
     end
 
-    makeDelayRow(364, "Delay setelah TP ke kado",              "TpSettleDelay",        0.05, 0,    3)
-    makeDelayRow(402, "Delay tunggu kado diam / mendarat",     "LandStableTime",       0.05, 0.05, 3)
-    makeDelayRow(440, "Delay naik traktor lagi (setelah ambil)","BoardAfterTakenDelay", 0.1,  0,    5)
-    makeDelayRow(478, "Batas tunggu kado terambil",            "PickupWait",           0.5,  0.5,  15)
-    makeDelayRow(516, "Delay balik ke posisi awal (mode idle)","ReturnDelay",          0.25, 0,    10)
-    makeDelayRow(554, "Interval cek kado",                     "LoopInterval",         0.05, 0.05, 2)
+    makeDelayRow(410, "Delay setelah TP ke kado",              "TpSettleDelay",        0.05, 0,    3)
+    makeDelayRow(448, "Delay tunggu kado diam / mendarat",     "LandStableTime",       0.05, 0.05, 3)
+    makeDelayRow(486, "Delay naik traktor lagi (setelah ambil)","BoardAfterTakenDelay", 0.1,  0,    5)
+    makeDelayRow(524, "Batas tunggu kado terambil",            "PickupWait",           0.5,  0.5,  15)
+    makeDelayRow(562, "Delay balik ke posisi awal (mode idle)","ReturnDelay",          0.25, 0,    10)
+    makeDelayRow(600, "Interval cek kado",                     "LoopInterval",         0.05, 0.05, 2)
 
-    local resetCard = createModernCard(body, 34, 592)
+    local resetCard = createModernCard(body, 34, 638)
     local resetBtn = Instance.new("TextButton")
     resetBtn.Size = UDim2.new(1, -24, 0, 24)
     resetBtn.Position = UDim2.new(0, 12, 0.5, -12)
@@ -7964,7 +8029,7 @@ local KadoSantaPage = (function()
     -- ruang kosong di akhir area scroll
     local pad = Instance.new("Frame")
     pad.Size = UDim2.new(1, 0, 0, 8)
-    pad.Position = UDim2.new(0, 0, 0, 634)
+    pad.Position = UDim2.new(0, 0, 0, 680)
     pad.BackgroundTransparency = 1
     pad.Parent = body
 
