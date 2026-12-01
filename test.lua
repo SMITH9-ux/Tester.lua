@@ -4268,6 +4268,8 @@ local KadoSantaHub = (function()
         ReturnPerKado  = true,  -- true = tiap 1 kado diambil langsung balik ke posisi awal, lalu lanjut kado berikutnya
         PickupWait     = 4.0,   -- batas tunggu kado terambil sebelum lanjut (detik)
         WaitTakenBeforeBoard = true, -- tunggu kado terambil dulu, baru naik traktor / lanjut ke kado berikutnya
+        RequireTakenEvent = true,    -- deteksi "terambil" utamanya dari event KadoSantaService.RE.KadoDiambil
+        EventGrace     = 1.0,   -- bila objek kado sudah hilang tapi event belum datang, tunggu segini lama (detik)
         BoardAfterTakenDelay = 0.3,  -- jeda singkat setelah kado terambil sebelum naik traktor lagi (detik)
         AutoTraktor    = true,  -- naik traktor dulu saat mengambil kado (traktor dipindah ke kado)
         StayOnTraktor  = true,  -- tetap duduk di traktor selama & setelah ambil kado (tidak turun saat balik)
@@ -4502,6 +4504,7 @@ local KadoSantaHub = (function()
                         State.QueuedAt[n] = nil
                     end
                     State.TakenCount += 1
+                    dbg("KadoDiambil diterima (#" .. tostring(State.TakenCount) .. ")")
                     State.LastStatus = (#names > 0)
                         and ("Kado diambil: " .. table.concat(names, ", "))
                         or ("Kado diambil! (Total: " .. tostring(State.TakenCount) .. ")")
@@ -4715,6 +4718,28 @@ local KadoSantaHub = (function()
         cb.update()
     end
 
+    -- Tunggu kado terambil. Return (true/false, alasan)
+    -- Prioritas: event KadoDiambil. Objek hilang dipakai bila listener event tidak terpasang,
+    -- atau bila event tidak datang dalam EventGrace detik setelah objek hilang.
+    local function waitTaken(obj, before)
+        local t0 = os.clock()
+        local goneAt = nil
+        while os.clock() - t0 < Config.PickupWait and State.Running do
+            if State.TakenCount > before then return true, "event KadoDiambil" end
+            if not obj.Parent then
+                goneAt = goneAt or os.clock()
+                if not Config.RequireTakenEvent or not kadoDiambilConn then
+                    return true, "objek hilang"
+                end
+                if os.clock() - goneAt >= Config.EventGrace then
+                    return true, "objek hilang (event tidak datang)"
+                end
+            end
+            task.wait(0.05)
+        end
+        return false, "timeout"
+    end
+
     local function startWorker()
         State.Running = true
         task.spawn(function() pcall(connectEvents) end) -- jangan blok UI bila path remote lambat
@@ -4756,11 +4781,7 @@ local KadoSantaHub = (function()
                         and pend.obj.Parent and State.TakenCount <= pend.before then
                         State.LastStatus = "Menunggu kado sebelumnya terambil dulu..."
                         cb.update()
-                        local tw = os.clock()
-                        while os.clock() - tw < Config.PickupWait and State.Running
-                            and pend.obj.Parent and State.TakenCount <= pend.before do
-                            task.wait(0.05)
-                        end
+                        waitTaken(pend.obj, pend.before)
                     end
                     State.Pending = nil
 
@@ -4786,14 +4807,9 @@ local KadoSantaHub = (function()
                     if Config.WaitTakenBeforeBoard or (Config.AutoReturn and Config.ReturnPerKado) then
                         State.LastStatus = "Menunggu " .. label .. " terambil..."
                         cb.update()
-                        local t0 = os.clock()
-                        while os.clock() - t0 < Config.PickupWait and State.Running do
-                            if not obj.Parent or State.TakenCount > takenBefore then
-                                taken = true
-                                break
-                            end
-                            task.wait(0.05)
-                        end
+                        local why
+                        taken, why = waitTaken(obj, takenBefore)
+                        dbg(label .. " terambil = " .. tostring(taken) .. " (" .. why .. ")")
                     end
 
                     -- 1 kado diambil -> balik ke posisi awal, lalu lanjut kado berikutnya
