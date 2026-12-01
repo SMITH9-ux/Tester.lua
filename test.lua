@@ -7851,6 +7851,123 @@ local KadoSantaPage = (function()
     logDesc.TextYAlignment = Enum.TextYAlignment.Top
     logDesc.Parent = logCard
 
+        -- ========================================================
+    -- SETTINGAN DELAY (tombol - / + atau ketik angka langsung)
+    -- ========================================================
+    local delayHeader = Instance.new("TextLabel")
+    delayHeader.Size = UDim2.new(1, -8, 0, 14)
+    delayHeader.Position = UDim2.new(0, 4, 0, 346)
+    delayHeader.BackgroundTransparency = 1
+    delayHeader.Font = Enum.Font.GothamBold
+    delayHeader.Text = "⏱  SETTINGAN DELAY (detik)"
+    delayHeader.TextColor3 = Color3.fromRGB(99, 102, 241)
+    delayHeader.TextSize = 9
+    delayHeader.TextXAlignment = Enum.TextXAlignment.Left
+    delayHeader.Parent = body
+
+    local delayDefaults = {}
+    local delayRefreshers = {}
+
+    local function makeDelayRow(posY, labelTxt, key, step, minV, maxV)
+        delayDefaults[key] = Config[key]
+        local card = createModernCard(body, 34, posY)
+
+        local lbl = Instance.new("TextLabel")
+        lbl.Size = UDim2.new(1, -130, 1, 0)
+        lbl.Position = UDim2.new(0, 12, 0, 0)
+        lbl.BackgroundTransparency = 1
+        lbl.Font = Enum.Font.GothamBold
+        lbl.Text = labelTxt
+        lbl.TextColor3 = Color3.fromRGB(230, 230, 245)
+        lbl.TextSize = 9.5
+        lbl.TextWrapped = true
+        lbl.TextXAlignment = Enum.TextXAlignment.Left
+        lbl.Parent = card
+
+        local function styleBtn(b)
+            b.BackgroundColor3 = Color3.fromRGB(45, 48, 65)
+            b.BorderSizePixel = 0
+            b.Font = Enum.Font.GothamBold
+            b.TextColor3 = Color3.fromRGB(255, 255, 255)
+            b.TextSize = 13
+            b.AutoButtonColor = true
+            Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
+        end
+
+        local minus = Instance.new("TextButton")
+        minus.Size = UDim2.new(0, 26, 0, 22)
+        minus.Position = UDim2.new(1, -116, 0.5, -11)
+        minus.Text = "–"
+        styleBtn(minus)
+        minus.Parent = card
+
+        local box = Instance.new("TextBox")
+        box.Size = UDim2.new(0, 50, 0, 22)
+        box.Position = UDim2.new(1, -88, 0.5, -11)
+        box.BackgroundColor3 = Color3.fromRGB(30, 33, 46)
+        box.BorderSizePixel = 0
+        box.Font = Enum.Font.GothamBold
+        box.TextColor3 = Color3.fromRGB(52, 211, 153)
+        box.TextSize = 10
+        box.ClearTextOnFocus = false
+        box.Text = string.format("%.2f", Config[key])
+        box.Parent = card
+        Instance.new("UICorner", box).CornerRadius = UDim.new(0, 6)
+
+        local plus = Instance.new("TextButton")
+        plus.Size = UDim2.new(0, 26, 0, 22)
+        plus.Position = UDim2.new(1, -34, 0.5, -11)
+        plus.Text = "+"
+        styleBtn(plus)
+        plus.Parent = card
+
+        local function setVal(v)
+            v = math.clamp(math.floor(v * 100 + 0.5) / 100, minV, maxV)
+            Config[key] = v
+            box.Text = string.format("%.2f", v)
+        end
+
+        table.insert(Connections, minus.Activated:Connect(function() setVal(Config[key] - step) end))
+        table.insert(Connections, plus.Activated:Connect(function() setVal(Config[key] + step) end))
+        table.insert(Connections, box.FocusLost:Connect(function()
+            local n = tonumber(box.Text)
+            if n then setVal(n) else box.Text = string.format("%.2f", Config[key]) end
+        end))
+        table.insert(delayRefreshers, function() box.Text = string.format("%.2f", Config[key]) end)
+    end
+
+    makeDelayRow(364, "Delay setelah TP ke kado",              "TpSettleDelay",        0.05, 0,    3)
+    makeDelayRow(402, "Delay tunggu kado diam / mendarat",     "LandStableTime",       0.05, 0.05, 3)
+    makeDelayRow(440, "Delay naik traktor lagi (setelah ambil)","BoardAfterTakenDelay", 0.1,  0,    5)
+    makeDelayRow(478, "Batas tunggu kado terambil",            "PickupWait",           0.5,  0.5,  15)
+    makeDelayRow(516, "Delay balik ke posisi awal (mode idle)","ReturnDelay",          0.25, 0,    10)
+    makeDelayRow(554, "Interval cek kado",                     "LoopInterval",         0.05, 0.05, 2)
+
+    local resetCard = createModernCard(body, 34, 592)
+    local resetBtn = Instance.new("TextButton")
+    resetBtn.Size = UDim2.new(1, -24, 0, 24)
+    resetBtn.Position = UDim2.new(0, 12, 0.5, -12)
+    resetBtn.BackgroundColor3 = Color3.fromRGB(45, 48, 65)
+    resetBtn.BorderSizePixel = 0
+    resetBtn.Font = Enum.Font.GothamBold
+    resetBtn.Text = "↺  Reset Semua Delay ke Default"
+    resetBtn.TextColor3 = Color3.fromRGB(230, 230, 245)
+    resetBtn.TextSize = 10
+    resetBtn.AutoButtonColor = true
+    resetBtn.Parent = resetCard
+    Instance.new("UICorner", resetBtn).CornerRadius = UDim.new(0, 6)
+    table.insert(Connections, resetBtn.Activated:Connect(function()
+        for k, v in pairs(delayDefaults) do Config[k] = v end
+        for _, f in ipairs(delayRefreshers) do f() end
+    end))
+
+    -- ruang kosong di akhir area scroll
+    local pad = Instance.new("Frame")
+    pad.Size = UDim2.new(1, 0, 0, 8)
+    pad.Position = UDim2.new(0, 0, 0, 634)
+    pad.BackgroundTransparency = 1
+    pad.Parent = body
+
     local toggleBtn, toggleGrad = createHeroToggle(page, "ToggleKadoBtn", "▶  START AUTO TP KADO JATUH", -44)
 
     local function repaint()
