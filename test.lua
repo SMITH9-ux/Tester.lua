@@ -1895,10 +1895,10 @@ local TernakHub = (function()
         ModelName = "Traktor_Kotoran", -- nama/id model di workspace.KendaraanTraktor (nama persis, atau awalan + ID kita)
         -- Profil rute (satu aktif sekali waktu karena memakai traktor yang sama):
         Profiles = {
-            { -- 1: rute awal dinonaktifkan; Plot/Kandang 1-3 dihapus
+            { -- 1: rute awal, Kandang_1 .. Kandang_4
                 Name = "Rute",
-                KandangNames = {},
-                KandangSelected = {},
+                KandangNames = { "Kandang_1", "Kandang_2", "Kandang_3", "Kandang_4" },
+                KandangSelected = { true, true, true, true }, -- diubah lewat tombol di tab Ternak
                 PlotKeywords = {}
             },
             { -- 2: rute Plot 8, Kandang_1 .. Kandang_8
@@ -2888,19 +2888,6 @@ local TernakHub = (function()
     -- Target: objek bernama "Kotoran_Kambing__Kotoran"
     -- Kotoran yang terdeteksi didatangi lebih dulu oleh Setir Rute (bila aktif)
     -- ========================================================
-    -- Event client yang diberikan: dipicu saat traktor mencapai target.
-    local KotoranDiambilEvent
-    pcall(function()
-        KotoranDiambilEvent = ReplicatedStorage
-            :WaitForChild("NKSystem", 5)
-            :WaitForChild("Packages", 5)
-            :WaitForChild("Knit", 5)
-            :WaitForChild("Services", 5)
-            :WaitForChild("TernakService", 5)
-            :WaitForChild("RE", 5)
-            :WaitForChild("KotoranDiambil", 5)
-    end)
-
     local DungConfig = {
         TargetName = "Kotoran_Kambing__Kotoran",
         FuzzyPrefix = "kotoran_kambing", -- cadangan bila nama persis tidak ada (mis. ada angka/ID tambahan). "" = nonaktif
@@ -2943,11 +2930,7 @@ local TernakHub = (function()
                     quality = 1
                 end
 
-                -- Target hanya kotoran di dalam parent "KotoranKristal".
-                local parentName = obj.Parent and string.lower(obj.Parent.Name) or ""
-                local correctParent = parentName == "kotorankristal"
-
-                if quality > 0 and correctParent then
+                if quality > 0 then
                     local recent = DungState.Recent[obj]
                     if not (recent and now - recent < DungConfig.RetryCooldown) then
                         local pos = objPosition(obj)
@@ -3033,7 +3016,7 @@ local TernakHub = (function()
     end
 
     -- ========================================================
-    -- AUTO SETIR TRAKTOR KE KANDANG (rute awal Plot/Kandang 1-3 dihapus)
+    -- AUTO SETIR TRAKTOR KE KANDANG (PILIHAN Kandang_1 .. Kandang_4)
     -- Prioritas: kotoran terdeteksi > kandang terpilih (berurutan)
     -- ========================================================
     local RouteState = {
@@ -3246,15 +3229,6 @@ local TernakHub = (function()
                     local dt = RunService.Heartbeat:Wait()
                     if stepToward(model, dt, goal, DungConfig.ArriveDistance) then
                         DungState.Recent[obj] = os.clock()
-
-                        -- Mengikuti event client yang disediakan pengguna.
-                        -- firesignal hanya tersedia pada executor tertentu.
-                        if KotoranDiambilEvent and typeof(firesignal) == "function" then
-                            pcall(function()
-                                firesignal(KotoranDiambilEvent.OnClientEvent, true)
-                            end)
-                        end
-
                         DungState.Target = nil
                         DungState.Collected += 1
                         cb.dung()
@@ -6521,6 +6495,83 @@ do
 end
 
 -- ========================================================
+-- ========================================================
+-- AUTO TAKE KOTORAN KAMBING (ProximityPrompt / tombol E)
+-- Target: BasePart "Kotoran_Kambing__Kotoran" dengan parent "KotoranKristal"
+-- ========================================================
+local GoatDungAuto = (function()
+    local State = { Running = false, Taken = 0, LastStatus = "OFF" }
+    local TARGET_NAME = "Kotoran_Kambing__Kotoran"
+    local PARENT_NAME = "KotoranKristal"
+    local SCAN_INTERVAL = 0.25
+    local worker = nil
+    local busy = false
+
+    local function findPrompt()
+        local best, bestDistance = nil, math.huge
+        local character = LocalPlayer.Character
+        local root = character and character:FindFirstChild("HumanoidRootPart")
+        if not root then return nil end
+
+        for _, obj in ipairs(Workspace:GetDescendants()) do
+            if obj:IsA("BasePart") and obj.Name == TARGET_NAME
+                and obj.Parent and obj.Parent.Name == PARENT_NAME then
+                local prompt = obj:FindFirstChildWhichIsA("ProximityPrompt", true)
+                if prompt and prompt.Enabled then
+                    local distance = (obj.Position - root.Position).Magnitude
+                    if distance < bestDistance then
+                        best, bestDistance = prompt, distance
+                    end
+                end
+            end
+        end
+        return best
+    end
+
+    local function stop()
+        State.Running = false
+        if worker then
+            task.cancel(worker)
+            worker = nil
+        end
+        busy = false
+        State.LastStatus = "OFF"
+    end
+
+    local function start()
+        if worker then return end
+        State.Running = true
+        State.LastStatus = "Mencari kotoran kambing..."
+        worker = task.spawn(function()
+            while State.Running and isScriptRunning do
+                if not busy then
+                    local prompt = findPrompt()
+                    if prompt and prompt.Parent and prompt.Enabled then
+                        busy = true
+                        State.LastStatus = "Mengambil..."
+                        local ok = pcall(function()
+                            if not prompt.Parent then error("Prompt sudah hilang") end
+                            firePrompt(prompt)
+                        end)
+                        if ok then
+                            State.Taken += 1
+                            State.LastStatus = "Diambil: " .. tostring(State.Taken)
+                        else
+                            State.LastStatus = "Gagal mengambil"
+                        end
+                        task.wait(0.35)
+                        busy = false
+                    end
+                end
+                task.wait(SCAN_INTERVAL)
+            end
+            worker = nil
+        end)
+    end
+
+    return { State = State, start = start, stop = stop }
+end)()
+
 -- TERNAK PAGE (TRAKTOR, KOTORAN, RUTE KANDANG)
 -- ========================================================
 local TernakPage = Instance.new("ScrollingFrame")
@@ -6530,7 +6581,7 @@ TernakPage.BackgroundTransparency = 1
 TernakPage.Visible = false
 TernakPage.ScrollBarThickness = 3
 TernakPage.ScrollBarImageColor3 = Color3.fromRGB(80, 85, 110)
-TernakPage.CanvasSize = UDim2.new(0, 0, 0, 430)
+TernakPage.CanvasSize = UDim2.new(0, 0, 0, 510)
 TernakPage.BorderSizePixel = 0
 TernakPage.Parent = ContentFrame
 
@@ -7071,6 +7122,67 @@ local function buildTernakPage()
             stopPakanWorker()
         end
     end))
+
+    -- Card: Auto Take Kotoran Kambing (tekan E otomatis)
+    local goatCard = createModernCard(TernakPage, 62, 424)
+
+    local goatLbl = Instance.new("TextLabel")
+    goatLbl.Size = UDim2.new(1, -76, 0, 20)
+    goatLbl.Position = UDim2.new(0, 10, 0, 6)
+    goatLbl.BackgroundTransparency = 1
+    goatLbl.Font = Enum.Font.GothamBold
+    goatLbl.Text = "🐐 Auto Take Kotoran Kambing"
+    goatLbl.TextColor3 = Color3.fromRGB(230, 230, 245)
+    goatLbl.TextSize = 9
+    goatLbl.TextXAlignment = Enum.TextXAlignment.Left
+    goatLbl.Parent = goatCard
+
+    local goatBtn = Instance.new("TextButton")
+    goatBtn.Size = UDim2.new(0, 48, 0, 22)
+    goatBtn.Position = UDim2.new(1, -58, 0, 5)
+    goatBtn.BackgroundColor3 = Color3.fromRGB(45, 48, 65)
+    goatBtn.BorderSizePixel = 0
+    goatBtn.Font = Enum.Font.GothamBold
+    goatBtn.Text = "OFF"
+    goatBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+    goatBtn.TextSize = 9
+    goatBtn.AutoButtonColor = false
+    goatBtn.Parent = goatCard
+    Instance.new("UICorner", goatBtn).CornerRadius = UDim.new(0, 6)
+
+    local goatStatus = Instance.new("TextLabel")
+    goatStatus.Size = UDim2.new(1, -20, 0, 18)
+    goatStatus.Position = UDim2.new(0, 10, 0, 32)
+    goatStatus.BackgroundTransparency = 1
+    goatStatus.Font = Enum.Font.Gotham
+    goatStatus.Text = "Target: Kotoran_Kambing__Kotoran / KotoranKristal"
+    goatStatus.TextColor3 = Color3.fromRGB(160, 165, 185)
+    goatStatus.TextSize = 8
+    goatStatus.TextXAlignment = Enum.TextXAlignment.Left
+    goatStatus.TextTruncate = Enum.TextTruncate.AtEnd
+    goatStatus.Parent = goatCard
+
+    table.insert(Connections, goatBtn.Activated:Connect(function()
+        local state = GoatDungAuto.State
+        if state.Running then
+            GoatDungAuto.stop()
+            paintSwitch(goatBtn, false)
+        else
+            GoatDungAuto.start()
+            paintSwitch(goatBtn, true)
+        end
+    end))
+
+    task.spawn(function()
+        while TernakPage.Parent and ScreenGui.Parent do
+            local state = GoatDungAuto.State
+            goatStatus.Text = string.format("%s | Total: %d", state.LastStatus, state.Taken)
+            if not state.Running and goatBtn.Parent then
+                paintSwitch(goatBtn, false)
+            end
+            task.wait(0.5)
+        end
+    end)
 
     -- Label + tombol ketiga rute mengikuti profil yang aktif (hanya satu yang bisa ON)
     H.cb.route = function()
@@ -8685,6 +8797,7 @@ local function shutdown()
     pcall(stopTenantWorker)
     pcall(stopSpinWatcher)
     pcall(stopAntiAfk)
+    pcall(GoatDungAuto.stop)
     pcall(TernakHub.stopAll)
     pcall(BlindboxHub.stopAll)
     pcall(JamAjaibHub.stopAll)
