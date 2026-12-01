@@ -4264,13 +4264,13 @@ local KadoSantaHub = (function()
         WatchWorkspace = true,  -- deteksi langsung kado baru yang muncul di Workspace
         Debug          = true,  -- print argumen event & remote ke console (F9)
         AutoReturn     = true,  -- balik otomatis ke posisi semula setelah selesai ambil kado
-        ReturnDelay    = 1.0,   -- jeda tanpa aktivitas kado sebelum balik (dipakai bila ReturnPerKado = false)
+        ReturnDelay    = 5.0,   -- jeda tanpa aktivitas kado sebelum balik (dipakai bila ReturnPerKado = false)
         ReturnPerKado  = true,  -- true = tiap 1 kado diambil langsung balik ke posisi awal, lalu lanjut kado berikutnya
         PickupWait     = 4.0,   -- batas tunggu kado terambil sebelum lanjut (detik)
         WaitTakenBeforeBoard = true, -- tunggu kado terambil dulu, baru naik traktor / lanjut ke kado berikutnya
         RequireTakenEvent = true,    -- deteksi "terambil" utamanya dari event KadoSantaService.RE.KadoDiambil
         EventGrace     = 1.0,   -- bila objek kado sudah hilang tapi event belum datang, tunggu segini lama (detik)
-        BoardAfterTakenDelay = 0.3,  -- jeda singkat setelah kado terambil sebelum naik traktor lagi (detik)
+        BoardAfterTakenDelay = 5.0,  -- jeda setelah kado terambil sebelum naik traktor lagi (detik)
         AutoTraktor    = true,  -- naik traktor dulu saat mengambil kado (traktor dipindah ke kado)
         StayOnTraktor  = true,  -- tetap duduk di traktor selama & setelah ambil kado (tidak turun saat balik)
         AutoSpawnTraktor = true, -- spawn traktor otomatis bila belum ada
@@ -7701,8 +7701,22 @@ local KadoSantaPage = (function()
     page.Visible = false
     page.Parent = ContentFrame
 
+    -- Area isi yang bisa di-scroll (tombol START tetap di bawah, di luar scroll)
+    local body = Instance.new("ScrollingFrame")
+    body.Name = "KadoBody"
+    body.Size = UDim2.new(1, 0, 1, -52)
+    body.Position = UDim2.new(0, 0, 0, 0)
+    body.BackgroundTransparency = 1
+    body.BorderSizePixel = 0
+    body.ScrollBarThickness = 3
+    body.ScrollBarImageColor3 = Color3.fromRGB(99, 102, 241)
+    body.ScrollingDirection = Enum.ScrollingDirection.Y
+    body.CanvasSize = UDim2.new(0, 0, 0, 0)
+    body.AutomaticCanvasSize = Enum.AutomaticSize.Y
+    body.Parent = page
+
     -- Card 1: Status
-    local statusCard = createModernCard(page, 48, 0)
+    local statusCard = createModernCard(body, 48, 0)
     local ico = Instance.new("TextLabel")
     ico.Size = UDim2.new(0, 24, 0, 24)
     ico.Position = UDim2.new(0, 12, 0.5, -12)
@@ -7752,7 +7766,7 @@ local KadoSantaPage = (function()
     badgeText.Parent = badge
 
     local function makeToggleCard(posY, labelTxt, defaultVal, onToggle)
-        local card = createModernCard(page, 40, posY)
+        local card = createModernCard(body, 40, posY)
         local lbl = Instance.new("TextLabel")
         lbl.Size = UDim2.new(1, -90, 1, 0)
         lbl.Position = UDim2.new(0, 12, 0, 0)
@@ -7812,7 +7826,7 @@ local KadoSantaPage = (function()
     end)
 
     -- Card Log Status
-    local logCard = createModernCard(page, 56, 284)
+    local logCard = createModernCard(body, 56, 284)
     local logTitle = Instance.new("TextLabel")
     logTitle.Size = UDim2.new(1, -24, 0, 14)
     logTitle.Position = UDim2.new(0, 12, 0, 6)
