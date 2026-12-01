@@ -1895,13 +1895,7 @@ local TernakHub = (function()
         ModelName = "Traktor_Kotoran", -- nama/id model di workspace.KendaraanTraktor (nama persis, atau awalan + ID kita)
         -- Profil rute (satu aktif sekali waktu karena memakai traktor yang sama):
         Profiles = {
-            { -- 1: rute awal, Kandang_1 .. Kandang_4
-                Name = "Rute",
-                KandangNames = { "Kandang_1", "Kandang_2", "Kandang_3", "Kandang_4" },
-                KandangSelected = { true, true, true, true }, -- diubah lewat tombol di tab Ternak
-                PlotKeywords = {}
-            },
-            { -- 2: rute Plot 8, Kandang_1 .. Kandang_8
+            { -- 1: rute Plot 8 (Kandang_1 .. Kandang_8)
                 Name = "Plot 8",
                 KandangNames = { "Kandang_1", "Kandang_2", "Kandang_3", "Kandang_4",
                                  "Kandang_5", "Kandang_6", "Kandang_7", "Kandang_8" },
@@ -3016,7 +3010,7 @@ local TernakHub = (function()
     end
 
     -- ========================================================
-    -- AUTO SETIR TRAKTOR KE KANDANG (PILIHAN Kandang_1 .. Kandang_4)
+    -- AUTO SETIR TRAKTOR KE KANDANG (Plot 8: Kandang_5 .. Kandang_8)
     -- Prioritas: kotoran terdeteksi > kandang terpilih (berurutan)
     -- ========================================================
     local RouteState = {
@@ -5381,6 +5375,10 @@ end
 
 local MiniBtn = createHeaderIconBtn("—", Color3.fromRGB(60, 20, 40), Color3.fromRGB(220, 160, 180))
 local CloseBtn = createHeaderIconBtn("✕", Color3.fromRGB(180, 15, 35), Color3.fromRGB(255, 100, 120))
+CloseBtn.Name = "CloseButton"
+CloseBtn.Active = true
+CloseBtn.Selectable = true
+CloseBtn.ZIndex = 100
 
 -- JJK Sukuna small portrait (kanan header, sebelum tombol control)
 local SukunaPortrait = Instance.new("ImageLabel")
@@ -6572,7 +6570,7 @@ local GoatDungAuto = (function()
     return { State = State, start = start, stop = stop }
 end)()
 
--- TERNAK PAGE (TRAKTOR, KOTORAN, RUTE KANDANG)
+-- TERNAK PAGE (TRAKTOR, KOTORAN, RUTE PLOT 8 & PAKAN)
 -- ========================================================
 local TernakPage = Instance.new("ScrollingFrame")
 TernakPage.Name = "TernakPage"
@@ -6641,41 +6639,7 @@ local function buildTernakPage()
 
     local spawnLbl, spawnBtn = makeSwitchRow(0, 0, "🚜 Spawn Traktor")
     local driveLbl, driveBtn = makeSwitchRow(1, 0, "🚗 TP & Naik")
-    local routeLbl, routeBtn = makeSwitchRow(0, 1, "🛞 Setir Rute")
     local dungLbl, dungBtn = makeSwitchRow(1, 1, "🔍 Deteksi Kotoran")
-
-    -- Pilihan kandang tujuan (bisa pilih lebih dari satu)
-    local prof1 = RouteConfig.Profiles[1]
-    for i, kName in ipairs(prof1.KandangNames) do
-        local kBtn = Instance.new("TextButton")
-        kBtn.Size = UDim2.new(0.25, -8, 0, 20)
-        kBtn.Position = UDim2.new((i - 1) * 0.25, 5, 0, 52)
-        kBtn.BorderSizePixel = 0
-        kBtn.Font = Enum.Font.GothamBold
-        kBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-        kBtn.TextSize = 9
-        kBtn.AutoButtonColor = false
-        kBtn.Parent = traktorCard
-        Instance.new("UICorner", kBtn).CornerRadius = UDim.new(0, 6)
-
-        local function paintKandang()
-            local on = prof1.KandangSelected[i]
-            kBtn.BackgroundColor3 = on and Color3.fromRGB(16, 185, 129) or Color3.fromRGB(45, 48, 65)
-            kBtn.Text = (on and "✔ " or "") .. string.gsub(kName, "_", " ")
-        end
-        paintKandang()
-
-        table.insert(Connections, kBtn.Activated:Connect(function()
-            prof1.KandangSelected[i] = not prof1.KandangSelected[i]
-            paintKandang()
-            -- Hitung ulang segmen rute dengan pilihan baru (bila profil ini yang aktif)
-            if RouteState.Profile == 1 then
-                RouteState.KandangPos = nil
-                RouteState.Finished = false
-                RouteState.NeedInit = true
-            end
-        end))
-    end
 
     H.cb.traktor = function()
         spawnLbl.Text = string.format("🚜 Spawn Traktor (%dx)", TraktorState.SpawnCount)
@@ -6919,9 +6883,9 @@ local function buildTernakPage()
         end
     end))
 
-    -- Card: Rute Plot 8 (Kandang_1 .. Kandang_8), terpisah dari rute awal
+    -- Card: Rute Plot 8 (Kandang_1 .. Kandang_8)
     local plot8Card = createModernCard(TernakPage, 76, 216)
-    local prof2 = RouteConfig.Profiles[2]
+    local prof2 = RouteConfig.Profiles[1]
 
     local plot8Lbl = Instance.new("TextLabel")
     plot8Lbl.Size = UDim2.new(1, -76, 0, 20)
@@ -6974,7 +6938,7 @@ local function buildTernakPage()
         table.insert(Connections, kBtn.Activated:Connect(function()
             prof2.KandangSelected[i] = not prof2.KandangSelected[i]
             paintKandang8()
-            if RouteState.Profile == 2 then
+            if RouteState.Profile == 1 then
                 RouteState.KandangPos = nil
                 RouteState.Finished = false
                 RouteState.NeedInit = true
@@ -6984,7 +6948,7 @@ local function buildTernakPage()
 
     -- Card: Rute Pakan (palung_1 -> palung_2): traktor ke tempat pakan lalu kasih pakan
     local pakanCard = createModernCard(TernakPage, 54, 298)
-    local profPakan = RouteConfig.Profiles[3]
+    local profPakan = RouteConfig.Profiles[2]
 
     local pakanRouteLbl = Instance.new("TextLabel")
     pakanRouteLbl.Size = UDim2.new(1, -76, 0, 20)
@@ -7034,7 +6998,7 @@ local function buildTernakPage()
         table.insert(Connections, kBtn.Activated:Connect(function()
             profPakan.KandangSelected[i] = not profPakan.KandangSelected[i]
             paintPalung()
-            if RouteState.Profile == 3 then
+            if RouteState.Profile == 2 then
                 RouteState.KandangPos = nil
                 RouteState.Finished = false
                 RouteState.NeedInit = true
@@ -7187,31 +7151,24 @@ local function buildTernakPage()
     -- Label + tombol ketiga rute mengikuti profil yang aktif (hanya satu yang bisa ON)
     H.cb.route = function()
         local active = RouteState.Running and RouteState.Profile or nil
-        routeLbl.Text = active == 1 and string.format("🛞 Setir Rute (%d putaran)", RouteState.Laps) or "🛞 Setir Rute"
-        plot8Lbl.Text = active == 2 and string.format("🛞 Rute Plot 8 (%d putaran)", RouteState.Laps) or "🛞 Rute Plot 8"
-        pakanRouteLbl.Text = active == 3 and string.format("🌾 Rute Pakan (%d putaran)", RouteState.Laps) or "🌾 Rute Pakan (palung_1 → palung_2)"
+        plot8Lbl.Text = active == 1 and string.format("🛞 Rute Plot 8 (%d putaran)", RouteState.Laps) or "🛞 Rute Plot 8"
+        pakanRouteLbl.Text = active == 2 and string.format("🌾 Rute Pakan (%d putaran)", RouteState.Laps) or "🌾 Rute Pakan (palung_1 → palung_2)"
     end
 
     local function repaintRoutes()
         local active = RouteState.Running and RouteState.Profile or nil
-        paintSwitch(routeBtn, active == 1)
-        paintSwitch(plot8Btn, active == 2)
-        paintSwitch(pakanRouteBtn, active == 3)
+        paintSwitch(plot8Btn, active == 1)
+        paintSwitch(pakanRouteBtn, active == 2)
         H.cb.route()
     end
 
-    table.insert(Connections, routeBtn.Activated:Connect(function()
+    table.insert(Connections, plot8Btn.Activated:Connect(function()
         toggleRouteProfile(1)
         repaintRoutes()
     end))
 
-    table.insert(Connections, plot8Btn.Activated:Connect(function()
-        toggleRouteProfile(2)
-        repaintRoutes()
-    end))
-
     table.insert(Connections, pakanRouteBtn.Activated:Connect(function()
-        toggleRouteProfile(3)
+        toggleRouteProfile(2)
         repaintRoutes()
     end))
 end
@@ -8789,30 +8746,48 @@ do
     end))
 end
 
--- Close & Complete Cleanup
+-- Close & Complete Cleanup (robust: GUI langsung ditutup, cleanup aman per fitur)
+local shuttingDown = false
 local function shutdown()
+    if shuttingDown then return end
+    shuttingDown = true
     isScriptRunning = false
-    pcall(stopPlantingLoop)
-    pcall(stopCleaningLoop)
-    pcall(stopTenantWorker)
-    pcall(stopSpinWatcher)
-    pcall(stopAntiAfk)
-    pcall(GoatDungAuto.stop)
-    pcall(TernakHub.stopAll)
-    pcall(BlindboxHub.stopAll)
-    pcall(JamAjaibHub.stopAll)
-    pcall(KadoSantaHub.stopAll)
-    pcall(Loader.destroy)
+
+    -- Tutup GUI segera agar tombol X selalu memberi respons meski ada worker yang macet.
+    pcall(function()
+        ScreenGui.Enabled = false
+        ScreenGui:Destroy()
+    end)
+
+    local function safeStop(fn)
+        if type(fn) == "function" then
+            pcall(fn)
+        end
+    end
+
+    safeStop(stopPlantingLoop)
+    safeStop(stopCleaningLoop)
+    safeStop(stopTenantWorker)
+    safeStop(stopSpinWatcher)
+    safeStop(stopAntiAfk)
+    safeStop(function() if GoatDungAuto and GoatDungAuto.stop then GoatDungAuto.stop() end end)
+    safeStop(function() if TernakHub and TernakHub.stopAll then TernakHub.stopAll() end end)
+    safeStop(function() if BlindboxHub and BlindboxHub.stopAll then BlindboxHub.stopAll() end end)
+    safeStop(function() if JamAjaibHub and JamAjaibHub.stopAll then JamAjaibHub.stopAll() end end)
+    safeStop(function() if KadoSantaHub and KadoSantaHub.stopAll then KadoSantaHub.stopAll() end end)
+    safeStop(function() if Loader and Loader.destroy then Loader.destroy() end end)
 
     for _, conn in ipairs(Connections) do
-        if conn and conn.Disconnect then pcall(function() conn:Disconnect() end) end
+        if conn and conn.Disconnect then
+            pcall(function() conn:Disconnect() end)
+        end
     end
     table.clear(Connections)
-
-    pcall(function() ScreenGui:Destroy() end)
 end
 
-table.insert(Connections, CloseBtn.Activated:Connect(shutdown))
+-- MouseButton1Click + Activated untuk kompatibilitas mouse, touch, dan executor.
+CloseBtn.MouseButton1Click:Connect(shutdown)
+CloseBtn.Activated:Connect(shutdown)
 
 do
     local genv = (typeof(getgenv) == "function" and getgenv()) or _G
