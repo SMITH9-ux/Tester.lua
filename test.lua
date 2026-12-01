@@ -5336,16 +5336,12 @@ SubTitleLabel.Parent = Header
 
 -- Control Buttons (Minimize & Close) [JJK]
 local HeaderControls = Instance.new("Frame")
-HeaderControls.Size = UDim2.new(0, 68, 1, 0)
-HeaderControls.Position = UDim2.new(1, -74, 0, 0)
+HeaderControls.Name = "HeaderControls"
+HeaderControls.Size = UDim2.new(0, 58, 1, 0)
+HeaderControls.Position = UDim2.new(1, -64, 0, 0)
 HeaderControls.BackgroundTransparency = 1
+HeaderControls.ZIndex = 20
 HeaderControls.Parent = Header
-
-local ControlsLayout = Instance.new("UIListLayout", HeaderControls)
-ControlsLayout.FillDirection = Enum.FillDirection.Horizontal
-ControlsLayout.HorizontalAlignment = Enum.HorizontalAlignment.Right
-ControlsLayout.VerticalAlignment = Enum.VerticalAlignment.Center
-ControlsLayout.Padding = UDim.new(0, 6)
 
 local function createHeaderIconBtn(symbol, bgHover, txtColor)
     local btn = Instance.new("TextButton")
@@ -5357,6 +5353,7 @@ local function createHeaderIconBtn(symbol, bgHover, txtColor)
     btn.TextColor3 = txtColor or Color3.fromRGB(200, 150, 160)
     btn.TextSize = 11
     btn.AutoButtonColor = false
+    btn.ZIndex = 21
     btn.Parent = HeaderControls
     Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
     local st = Instance.new("UIStroke", btn)
@@ -5373,12 +5370,19 @@ local function createHeaderIconBtn(symbol, bgHover, txtColor)
     return btn
 end
 
+-- Posisi dibuat eksplisit: MINIMIZE di kiri, EXIT/CLOSE di kanan.
 local MiniBtn = createHeaderIconBtn("—", Color3.fromRGB(60, 20, 40), Color3.fromRGB(220, 160, 180))
+MiniBtn.Name = "MinimizeButton"
+MiniBtn.Position = UDim2.new(0, 0, 0.5, -13)
+MiniBtn.Active = true
+MiniBtn.Selectable = true
+
 local CloseBtn = createHeaderIconBtn("✕", Color3.fromRGB(180, 15, 35), Color3.fromRGB(255, 100, 120))
 CloseBtn.Name = "CloseButton"
+CloseBtn.Position = UDim2.new(0, 32, 0.5, -13)
 CloseBtn.Active = true
 CloseBtn.Selectable = true
-CloseBtn.ZIndex = 100
+CloseBtn.ZIndex = 22
 
 -- JJK Sukuna small portrait (kanan header, sebelum tombol control)
 local SukunaPortrait = Instance.new("ImageLabel")
