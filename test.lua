@@ -1,4 +1,18 @@
-
+--[[
+    ╔═══════════════════════════════════════════════════════════════╗
+    ║                 ⚡ INDO-KOST ULTRA HUB v2.5 ⚡                 ║
+    ║                    👑 SMITH GANTENG 👑                        ║
+    ║       Modern Cyber Dark Edition - All-In-One Automation       ║
+    ║  - Auto Plant: Multi-Plot Selection + Auto TP ke Plot         ║
+    ║  - Auto Clean: Remote Signal + Auto Prompt + TP Jarak Jauh    ║
+    ║  - Anti-AFK: Cegah Kick Idle 20 Menit (Tombol Terpisah)       ║
+    ║  - Alur Clean: Bersih > Tunggu Sampah > Ambil > Buang         ║
+║  - Anti-Detect: Jitter TP + Random Delay + Rate Limit         ║
+    ║  - Kompatibel multi-executor (fallback otomatis)              ║
+    ║  - Auto Acc Penyewa + Spin Gratis saat 10 Penyewa (Terpisah)  ║
+    ║  - High-End Glassmorphism UI with UIGradient & Micro-Tweens   ║
+    ╚═══════════════════════════════════════════════════════════════╝
+--]]
 
 -- SERVICES
 local Players = game:GetService("Players")
@@ -4258,7 +4272,8 @@ local KadoSantaHub = (function()
         AutoTraktor    = true,  -- naik traktor dulu saat mengambil kado (traktor dipindah ke kado)
         StayOnTraktor  = true,  -- tetap duduk di traktor selama & setelah ambil kado (tidak turun saat balik)
         AutoSpawnTraktor = true, -- spawn traktor otomatis bila belum ada
-        BoardTries     = 3,     -- jumlah percobaan naik traktor
+        BoardTries     = 5,     -- jumlah percobaan naik traktor
+        BoardBackoff   = 0.3,   -- jeda tambahan antar percobaan naik (detik x nomor percobaan)
     }
 
     local State = {
@@ -4547,6 +4562,28 @@ local KadoSantaHub = (function()
         return nil
     end
 
+    local function seatedOn(tractor)
+        if not tractor then return false end
+        local ok, r = pcall(TernakHub.isSeatedIn, tractor)
+        return ok and r == true
+    end
+
+    -- Paksa duduk: TP ke kursi, Sit, dan ubah state Humanoid ke Seated
+    local function forceSeat(tractor)
+        local char = LocalPlayer.Character
+        local hrp = char and char:FindFirstChild("HumanoidRootPart")
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+        if not hrp or not hum then return end
+        local seat = tractor:FindFirstChildWhichIsA("VehicleSeat", true) or tractor:FindFirstChildWhichIsA("Seat", true)
+        if not seat then return end
+        pcall(function() hrp.AssemblyLinearVelocity = Vector3.zero end)
+        pcall(function() hrp.CFrame = seat.CFrame * CFrame.new(0, 2, 0) end)
+        task.wait(0.1)
+        pcall(function() seat:Sit(hum) end)
+        pcall(function() hum:ChangeState(Enum.HumanoidStateType.Seated) end)
+        task.wait(0.2)
+    end
+
     local function zeroVelocity(model)
         local root = model.PrimaryPart or model:FindFirstChildWhichIsA("BasePart", true)
         if root then
@@ -4597,24 +4634,30 @@ local KadoSantaHub = (function()
             return nil
         end
 
-        local function seated()
-            local ok, r = pcall(TernakHub.isSeatedIn, tractor)
-            return ok and r == true
-        end
-        if seated() then return tractor end
+        if seatedOn(tractor) then return tractor end
+        dbg("Tidak duduk di traktor, mencoba naik (" .. tractor.Name .. ")")
 
         for i = 1, Config.BoardTries do
             if not State.Running or not tractor.Parent then break end
             State.LastStatus = "Naik traktor (" .. i .. "/" .. Config.BoardTries .. ")..."
             cb.update()
-            dbg("Naik traktor percobaan " .. i .. ": " .. tractor.Name)
+            dbg("Naik traktor percobaan " .. i)
+
+            if i > 1 then task.wait(Config.BoardBackoff * (i - 1)) end
 
             pcall(TernakHub.boardTraktor, tractor)   -- TP ke traktor & duduk
-            if seated() then return tractor end
+            if seatedOn(tractor) then dbg("Duduk (boardTraktor)") return tractor end
 
-            pcall(TernakHub.driveTraktor, tractor)   -- picu MulaiMengemudi (game bisa menaikkan pemain dari sini)
+            forceSeat(tractor)                       -- paksa duduk lewat Sit / state Seated
+            if seatedOn(tractor) then dbg("Duduk (forceSeat)") return tractor end
+
+            pcall(TernakHub.driveTraktor, tractor)   -- picu MulaiMengemudi
             task.wait(0.4)
-            if seated() then return tractor end
+            if seatedOn(tractor) then dbg("Duduk (MulaiMengemudi)") return tractor end
+
+            -- traktor bisa diganti instance baru oleh game
+            local fresh = getTraktor()
+            if fresh and fresh ~= tractor then tractor = fresh end
         end
 
         warn("[KadoSanta] Gagal naik traktor " .. tractor.Name .. ", lanjut TP biasa ke kado")
@@ -4649,12 +4692,11 @@ local KadoSantaHub = (function()
         local tractor = Config.AutoTraktor and getTraktor() or nil
         local stillSeated = false
         if tractor and tcf then
-            local okSeat, seated = pcall(TernakHub.isSeatedIn, tractor)
-            if okSeat and seated then
-                stillSeated = true
-                pcall(function() tractor:PivotTo(tcf) end)
-                zeroVelocity(tractor)
-            end
+            stillSeated = seatedOn(tractor)
+            -- traktor selalu dikembalikan ke tempat semula (walau karakter sudah terlepas dari kursi)
+            pcall(function() tractor:PivotTo(tcf) end)
+            zeroVelocity(tractor)
+            if not stillSeated then dbg("Karakter sudah tidak di traktor saat balik; traktor tetap dikembalikan") end
         end
 
         -- Karakter: tetap di traktor (tidak turun) bila StayOnTraktor / sudah duduk dari awal,
@@ -4727,6 +4769,15 @@ local KadoSantaHub = (function()
                     local tractor = ensureOnTraktor()
                     moveToKado(pos, tractor)
                     task.wait(Config.TpSettleDelay)
+
+                    -- Terlempar/lepas dari kursi setelah pindah? naik ulang lalu pindah lagi
+                    if Config.AutoTraktor and tractor and not seatedOn(tractor) then
+                        dbg("Lepas dari traktor setelah pindah ke " .. label .. ", naik ulang")
+                        tractor = ensureOnTraktor()
+                        moveToKado(pos, tractor)
+                        task.wait(Config.TpSettleDelay)
+                    end
+                    dbg(string.format("%s: duduk di traktor = %s", label, tostring(seatedOn(tractor))))
                     local takenBefore = State.TakenCount
                     interactKado(obj)
 
