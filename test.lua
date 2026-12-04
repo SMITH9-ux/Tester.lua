@@ -7,7 +7,7 @@
     ║  - Auto Clean: Remote Signal + Auto Prompt + TP Jarak Jauh    ║
     ║  - Anti-AFK: Cegah Kick Idle 20 Menit (Tombol Terpisah)       ║
     ║  - Alur Clean: Bersih > Tunggu Sampah > Ambil > Buang         ║
-║  - Anti-Detect: Jitter TP + Random Delay + Rate Limit         ║
+    ║  - Anti-Detect: Jitter TP + Random Delay + Rate Limit         ║
     ║  - Kompatibel multi-executor (fallback otomatis)              ║
     ║  - Auto Acc Penyewa + Spin Gratis saat 10 Penyewa (Terpisah)  ║
     ║  - High-End Glassmorphism UI with UIGradient & Micro-Tweens   ║
@@ -29,401 +29,6 @@ if not okVirtualUser then VirtualUser = nil end
 
 local LocalPlayer = Players.LocalPlayer
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
-
--- ========================================================
--- LOADING SCREEN (EFEK KEREN SAAT SCRIPT DI-EXECUTE)
--- Loader.step(persen, teks) -> naikkan progress; Loader.finish() -> tutup & tampilkan GUI
--- ========================================================
-local Loader = (function()
-    local RunService = game:GetService("RunService")
-    local Lighting = game:GetService("Lighting")
-    local genv = (typeof(getgenv) == "function" and getgenv()) or _G
-
-    -- Bersihkan loading lama bila script dijalankan ulang
-    if genv.__IndoKostLoader then
-        pcall(genv.__IndoKostLoader)
-        genv.__IndoKostLoader = nil
-    end
-
-    local L = { main = nil, progress = 0, target = 0, done = false, fading = false, destroyed = false }
-    local conn, blur
-
-    local RED    = Color3.fromRGB(220, 20, 50)
-    local GOLD   = Color3.fromRGB(255, 190, 70)
-    local PURPLE = Color3.fromRGB(150, 60, 255)
-
-    local gui = Instance.new("ScreenGui")
-    gui.Name = "IndoKostLoading"
-    gui.ResetOnSpawn = false
-    gui.IgnoreGuiInset = true
-    gui.DisplayOrder = 999
-    gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-
-    do
-        if syn and typeof(syn.protect_gui) == "function" then
-            pcall(syn.protect_gui, gui)
-        end
-        local mounted = false
-        if typeof(gethui) == "function" then
-            local okHui, hui = pcall(gethui)
-            if okHui and hui then
-                pcall(function() gui.Parent = hui end)
-                mounted = gui.Parent ~= nil
-            end
-        end
-        if not mounted and CoreGui then
-            pcall(function() gui.Parent = CoreGui end)
-            mounted = gui.Parent ~= nil
-        end
-        if not mounted then gui.Parent = PlayerGui end
-    end
-
-    local root = Instance.new("Frame")
-    root.Size = UDim2.fromScale(1, 1)
-    root.BackgroundTransparency = 1
-    root.Parent = gui
-
-    -- Layar gelap + blur latar
-    local overlay = Instance.new("Frame")
-    overlay.Size = UDim2.fromScale(1, 1)
-    overlay.BackgroundColor3 = Color3.fromRGB(4, 2, 8)
-    overlay.BackgroundTransparency = 1
-    overlay.BorderSizePixel = 0
-    overlay.Active = true -- cegah klik tembus ke game saat loading
-    overlay.Parent = root
-    TweenService:Create(overlay, TweenInfo.new(0.45), { BackgroundTransparency = 0.2 }):Play()
-
-    pcall(function()
-        blur = Instance.new("BlurEffect")
-        blur.Name = "IndoKostBlur"
-        blur.Size = 0
-        blur.Parent = Lighting
-        TweenService:Create(blur, TweenInfo.new(0.6), { Size = 16 }):Play()
-    end)
-
-    -- Ember / partikel melayang
-    local rng = Random.new()
-    local parts = {}
-    for i = 1, 8 do -- dikurangi dari 18 supaya startup lebih ringan di perangkat lemah
-        local sz = rng:NextInteger(2, 6)
-        local f = Instance.new("Frame")
-        f.Size = UDim2.fromOffset(sz, sz)
-        f.BackgroundColor3 = (i % 3 == 0) and GOLD or ((i % 3 == 1) and RED or PURPLE)
-        f.BackgroundTransparency = 0.35 + rng:NextNumber() * 0.45
-        f.BorderSizePixel = 0
-        f.Parent = root
-        Instance.new("UICorner", f).CornerRadius = UDim.new(1, 0)
-        parts[i] = {
-            f = f, x = rng:NextNumber(), y = rng:NextNumber(),
-            spd = 0.03 + rng:NextNumber() * 0.08,
-            fr = 0.8 + rng:NextNumber() * 1.6, ph = rng:NextNumber() * 6.28,
-        }
-    end
-
-    -- Kartu loading
-    local card = Instance.new("Frame")
-    card.AnchorPoint = Vector2.new(0.5, 0.5)
-    card.Position = UDim2.fromScale(0.5, 0.5)
-    card.Size = UDim2.fromOffset(380, 220)
-    card.BackgroundTransparency = 1
-    card.Parent = root
-    local cardScale = Instance.new("UIScale", card)
-    cardScale.Scale = 0.8
-
-    local body = Instance.new("CanvasGroup")
-    body.Size = UDim2.fromScale(1, 1)
-    body.BackgroundColor3 = Color3.fromRGB(14, 6, 20)
-    body.BorderSizePixel = 0
-    body.GroupTransparency = 1
-    body.Parent = card
-    Instance.new("UICorner", body).CornerRadius = UDim.new(0, 18)
-    local bodyGrad = Instance.new("UIGradient", body)
-    bodyGrad.Rotation = 135
-    bodyGrad.Color = ColorSequence.new({
-        ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 255, 255)),
-        ColorSequenceKeypoint.new(1, Color3.fromRGB(120, 100, 130)),
-    })
-
-    -- Border neon berputar
-    local border = Instance.new("Frame")
-    border.Size = UDim2.fromScale(1, 1)
-    border.BackgroundTransparency = 1
-    border.ZIndex = 5
-    border.Parent = card
-    Instance.new("UICorner", border).CornerRadius = UDim.new(0, 18)
-    local borderStroke = Instance.new("UIStroke", border)
-    borderStroke.Color = Color3.new(1, 1, 1)
-    borderStroke.Thickness = 2
-    local borderGrad = Instance.new("UIGradient", borderStroke)
-    borderGrad.Color = ColorSequence.new({
-        ColorSequenceKeypoint.new(0, RED),
-        ColorSequenceKeypoint.new(0.35, GOLD),
-        ColorSequenceKeypoint.new(0.65, PURPLE),
-        ColorSequenceKeypoint.new(1, RED),
-    })
-
-    -- Spinner (cincin + busur berputar)
-    local ring = Instance.new("Frame")
-    ring.Size = UDim2.fromOffset(56, 56)
-    ring.Position = UDim2.new(0.5, -28, 0, 22)
-    ring.BackgroundTransparency = 1
-    ring.Parent = body
-    Instance.new("UICorner", ring).CornerRadius = UDim.new(1, 0)
-    local ringStroke = Instance.new("UIStroke", ring)
-    ringStroke.Color = Color3.fromRGB(60, 18, 34)
-    ringStroke.Thickness = 3.5
-
-    local spin = Instance.new("Frame")
-    spin.Size = UDim2.fromOffset(56, 56)
-    spin.Position = UDim2.new(0.5, -28, 0, 22)
-    spin.BackgroundTransparency = 1
-    spin.Parent = body
-    Instance.new("UICorner", spin).CornerRadius = UDim.new(1, 0)
-    local spinStroke = Instance.new("UIStroke", spin)
-    spinStroke.Color = Color3.new(1, 1, 1)
-    spinStroke.Thickness = 3.5
-    local spinGrad = Instance.new("UIGradient", spinStroke)
-    spinGrad.Color = ColorSequence.new({
-        ColorSequenceKeypoint.new(0, GOLD),
-        ColorSequenceKeypoint.new(1, RED),
-    })
-    spinGrad.Transparency = NumberSequence.new({
-        NumberSequenceKeypoint.new(0, 0),
-        NumberSequenceKeypoint.new(0.4, 0.15),
-        NumberSequenceKeypoint.new(0.401, 1),
-        NumberSequenceKeypoint.new(1, 1),
-    })
-
-    local icon = Instance.new("TextLabel")
-    icon.Size = UDim2.fromOffset(56, 56)
-    icon.Position = UDim2.new(0.5, -28, 0, 22)
-    icon.BackgroundTransparency = 1
-    icon.Font = Enum.Font.GothamBold
-    icon.Text = "⚔"
-    icon.TextColor3 = Color3.fromRGB(255, 235, 235)
-    icon.TextSize = 24
-    icon.Parent = body
-
-    -- Judul
-    local title = Instance.new("TextLabel")
-    title.Size = UDim2.new(1, 0, 0, 30)
-    title.Position = UDim2.new(0, 0, 0, 88)
-    title.BackgroundTransparency = 1
-    title.Font = Enum.Font.GothamBlack
-    title.Text = "INDO-KOST HUB"
-    title.TextColor3 = Color3.new(1, 1, 1)
-    title.TextSize = 24
-    title.Parent = body
-    local titleGrad = Instance.new("UIGradient", title)
-    titleGrad.Color = ColorSequence.new({
-        ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 110, 120)),
-        ColorSequenceKeypoint.new(0.5, Color3.fromRGB(255, 255, 255)),
-        ColorSequenceKeypoint.new(1, Color3.fromRGB(220, 180, 255)),
-    })
-
-    local sub = Instance.new("TextLabel")
-    sub.Size = UDim2.new(1, 0, 0, 14)
-    sub.Position = UDim2.new(0, 0, 0, 119)
-    sub.BackgroundTransparency = 1
-    sub.Font = Enum.Font.GothamBold
-    sub.Text = "VIP EDITION  •  SMITH GANTENG"
-    sub.TextColor3 = Color3.fromRGB(220, 160, 50)
-    sub.TextSize = 10
-    sub.Parent = body
-
-    -- Progress bar
-    local trackBar = Instance.new("Frame")
-    trackBar.Size = UDim2.fromOffset(300, 8)
-    trackBar.Position = UDim2.new(0.5, -150, 0, 152)
-    trackBar.BackgroundColor3 = Color3.fromRGB(26, 10, 32)
-    trackBar.BorderSizePixel = 0
-    trackBar.Parent = body
-    Instance.new("UICorner", trackBar).CornerRadius = UDim.new(1, 0)
-    local trackStroke = Instance.new("UIStroke", trackBar)
-    trackStroke.Color = Color3.fromRGB(90, 20, 38)
-    trackStroke.Thickness = 1
-
-    local fill = Instance.new("Frame")
-    fill.Size = UDim2.new(0, 0, 1, 0)
-    fill.BackgroundColor3 = Color3.new(1, 1, 1)
-    fill.BorderSizePixel = 0
-    fill.ClipsDescendants = true
-    fill.Parent = trackBar
-    Instance.new("UICorner", fill).CornerRadius = UDim.new(1, 0)
-    local fillGrad = Instance.new("UIGradient", fill)
-    fillGrad.Color = ColorSequence.new({
-        ColorSequenceKeypoint.new(0, RED),
-        ColorSequenceKeypoint.new(0.6, GOLD),
-        ColorSequenceKeypoint.new(1, Color3.fromRGB(255, 240, 200)),
-    })
-
-    local shimmer = Instance.new("Frame")
-    shimmer.Size = UDim2.new(0.45, 0, 1, 0)
-    shimmer.BackgroundColor3 = Color3.new(1, 1, 1)
-    shimmer.BorderSizePixel = 0
-    shimmer.Parent = fill
-    local shimmerGrad = Instance.new("UIGradient", shimmer)
-    shimmerGrad.Transparency = NumberSequence.new({
-        NumberSequenceKeypoint.new(0, 1),
-        NumberSequenceKeypoint.new(0.5, 0.4),
-        NumberSequenceKeypoint.new(1, 1),
-    })
-
-    local status = Instance.new("TextLabel")
-    status.Size = UDim2.fromOffset(230, 14)
-    status.Position = UDim2.new(0, 40, 0, 168)
-    status.BackgroundTransparency = 1
-    status.Font = Enum.Font.GothamBold
-    status.Text = "Memulai..."
-    status.TextColor3 = Color3.fromRGB(190, 140, 155)
-    status.TextSize = 10
-    status.TextXAlignment = Enum.TextXAlignment.Left
-    status.Parent = body
-
-    local pct = Instance.new("TextLabel")
-    pct.Size = UDim2.fromOffset(60, 14)
-    pct.Position = UDim2.new(1, -100, 0, 168)
-    pct.BackgroundTransparency = 1
-    pct.Font = Enum.Font.GothamBlack
-    pct.Text = "0%"
-    pct.TextColor3 = GOLD
-    pct.TextSize = 11
-    pct.TextXAlignment = Enum.TextXAlignment.Right
-    pct.Parent = body
-
-    local hint = Instance.new("TextLabel")
-    hint.Size = UDim2.new(1, 0, 0, 12)
-    hint.Position = UDim2.new(0, 0, 0, 196)
-    hint.BackgroundTransparency = 1
-    hint.Font = Enum.Font.Gotham
-    hint.Text = "Mohon tunggu sebentar, jangan tutup game"
-    hint.TextColor3 = Color3.fromRGB(110, 80, 100)
-    hint.TextSize = 8.5
-    hint.Parent = body
-
-    -- Animasi masuk
-    TweenService:Create(body, TweenInfo.new(0.5, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { GroupTransparency = 0 }):Play()
-    TweenService:Create(cardScale, TweenInfo.new(0.6, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 }):Play()
-
-    -- Loop animasi
-    local t0 = os.clock()
-    conn = RunService.Heartbeat:Connect(function(dt)
-        if L.destroyed then return end
-        local t = os.clock() - t0
-
-        spinGrad.Rotation = (t * 320) % 360
-        borderGrad.Rotation = (t * 70) % 360
-        titleGrad.Offset = Vector2.new(math.sin(t * 1.8) * 0.7, 0)
-        shimmer.Position = UDim2.new((t * 0.9) % 1.8 - 0.6, 0, 0, 0)
-        icon.Rotation = math.sin(t * 2.2) * 8
-
-        local diff = L.target - L.progress
-        if diff > 0 then
-            local stepv = math.max(diff * math.min(1, dt * 3.2), math.min(diff, dt * 0.05))
-            L.progress = math.min(L.target, L.progress + stepv)
-        end
-        fill.Size = UDim2.new(L.progress, 0, 1, 0)
-        pct.Text = string.format("%d%%", math.floor(L.progress * 100 + 0.5))
-
-        for _, p in ipairs(parts) do
-            p.y -= p.spd * dt
-            if p.y < -0.05 then
-                p.y = 1.05
-                p.x = rng:NextNumber()
-            end
-            p.f.Position = UDim2.fromScale(p.x + math.sin(t * p.fr + p.ph) * 0.012, p.y)
-            if L.fading then
-                p.f.BackgroundTransparency = math.min(1, p.f.BackgroundTransparency + dt * 2)
-            end
-        end
-    end)
-
-    function L.set(pctTarget, text)
-        if L.destroyed then return end
-        if pctTarget and pctTarget > L.target then
-            L.target = math.min(pctTarget, 1)
-        end
-        if text and status.Text ~= text then
-            status.Text = text
-            status.TextTransparency = 1
-            TweenService:Create(status, TweenInfo.new(0.25), { TextTransparency = 0 }):Play()
-        end
-    end
-
-    -- Naikkan progress + beri jeda singkat supaya animasi sempat tampil
-    function L.step(pctTarget, text, hold)
-        L.set(pctTarget, text)
-        if L.destroyed then return end
-        task.wait(hold or 0.25)
-        local t = os.clock()
-        while not L.destroyed and L.progress < pctTarget - 0.04 and os.clock() - t < 1.2 do
-            task.wait()
-        end
-    end
-
-    function L.destroy()
-        if L.destroyed then return end
-        L.destroyed = true
-        if conn then conn:Disconnect() conn = nil end
-        pcall(function() if blur then blur:Destroy() end end)
-        pcall(function() gui:Destroy() end)
-        if L.main and not L.done then
-            pcall(function() L.main.Visible = true end)
-        end
-    end
-
-    function L.finish()
-        if L.destroyed or L.done then return end
-        L.done = true
-        L.set(1, "Siap! Selamat datang  👑")
-        local t = os.clock()
-        while not L.destroyed and L.progress < 0.995 and os.clock() - t < 2.5 do
-            task.wait()
-        end
-        if L.destroyed then return end
-        task.wait(0.4)
-        if L.destroyed then return end
-
-        L.fading = true
-        local fade = TweenInfo.new(0.55, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
-        TweenService:Create(body, fade, { GroupTransparency = 1 }):Play()
-        TweenService:Create(borderStroke, fade, { Transparency = 1 }):Play()
-        TweenService:Create(cardScale, TweenInfo.new(0.55, Enum.EasingStyle.Back, Enum.EasingDirection.In), { Scale = 1.15 }):Play()
-        TweenService:Create(overlay, TweenInfo.new(0.7), { BackgroundTransparency = 1 }):Play()
-        if blur then TweenService:Create(blur, TweenInfo.new(0.7), { Size = 0 }):Play() end
-
-        -- Munculkan jendela utama dengan efek pop-in
-        local m = L.main
-        if m then
-            local okIntro = pcall(function()
-                local sc = Instance.new("UIScale")
-                sc.Scale = 0.85
-                sc.Parent = m
-                local finalPos = m.Position
-                m.Position = finalPos + UDim2.fromOffset(0, 30)
-                m.Visible = true
-                TweenService:Create(sc, TweenInfo.new(0.6, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 }):Play()
-                TweenService:Create(m, TweenInfo.new(0.6, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), { Position = finalPos }):Play()
-            end)
-            if not okIntro then m.Visible = true end
-        end
-
-        task.wait(0.75)
-        L.destroy()
-    end
-
-    -- Pengaman: jangan sampai loading menggantung bila ada error di tengah script
-    task.delay(30, function()
-        if not L.destroyed then
-            if L.main then pcall(function() L.main.Visible = true end) end
-            L.destroy()
-        end
-    end)
-
-    genv.__IndoKostLoader = L.destroy
-    return L
-end)()
-Loader.step(0.08, "Memulai IndoKost Hub...", 0.4)
 
 -- ========================================================
 -- CONFIGURATION & STATE
@@ -796,8 +401,6 @@ print(string.format("[IndoKost] Executor: %s | fireproximityprompt: %s | firesig
     typeof(firesignal) == "function" and "ya" or "fallback",
     typeof(gethui) == "function" and "ya" or "CoreGui/PlayerGui"))
 
-Loader.step(0.18, "Menghubungkan remote game...")
-
 -- ========================================================
 -- NETWORK RESOLVERS
 -- ========================================================
@@ -860,8 +463,6 @@ local function findNearestDirt()
     end
     return nearest
 end
-
-Loader.step(0.32, "Remote terhubung ✔")
 
 -- ========================================================
 -- AUTO SAMPAH (BAGIAN DARI AUTO CLEAN): AMBIL + BUANG
@@ -1253,8 +854,6 @@ local function setCleanPhase(phase)
     onTrashUpdate()
 end
 
-Loader.step(0.44, "Menyiapkan Auto Plant & Clean...")
-
 -- ========================================================
 -- BACKGROUND WORKERS (DILENGKAPI JARAK JAUH)
 -- ========================================================
@@ -1474,8 +1073,6 @@ local function stopCleaningLoop()
     TrashState.CleanPercent = nil
     onTrashUpdate()
 end
-
-Loader.step(0.56, "Menyiapkan Auto Penyewa & Spin...")
 
 -- ========================================================
 -- AUTO ACC PENYEWA
@@ -1698,8 +1295,6 @@ local function stopTenantWorker()
     end
 end
 
-Loader.step(0.64, "Mengaktifkan Anti-AFK...")
-
 -- ========================================================
 -- ANTI-AFK (CEGAH KICK IDLE 20 MENIT)
 -- ========================================================
@@ -1752,8 +1347,6 @@ local function stopAntiAfk()
         antiAfkThread = nil
     end
 end
-
-Loader.step(0.72, "Memasang Anti-Detect...")
 
 -- ========================================================
 -- ANTI-DETECT MODULE
@@ -3395,6 +2988,8 @@ local TernakHub = (function()
     return {
         cb = cb,
         PakanConfig = PakanConfig, PakanState = PakanState,
+        findPalungObject = findPalungObject,
+        readPalungState = readPalungState,
         startPakanWorker = startPakanWorker, stopPakanWorker = stopPakanWorker,
         MasukkanState = MasukkanState, MasukkanConfig = MasukkanConfig,
         startMasukkanWorker = startMasukkanWorker, stopMasukkanWorker = stopMasukkanWorker,
@@ -3423,8 +3018,6 @@ local TernakHub = (function()
         end
     }
 end)()
-
-Loader.step(0.82, "Memuat Ternak & Blindbox...")
 
 -- ========================================================
 -- AUTO GACHA BLINDBOX PAKAI UANG (SpinX10WithMoney + ClaimOneMultiReward)
@@ -3674,8 +3267,6 @@ local BlindboxHub = (function()
         stopAll = stopGachaWorker
     }
 end)()
-
-Loader.step(0.9, "Memuat Auto Jam Ajaib...")
 
 -- ========================================================
 -- AUTO TEMBAK JAM AJAIB (KOSAN LEVEL 10 & LEVEL 9)
@@ -5148,8 +4739,6 @@ local KadoSantaHub = (function()
     }
 end)()
 
-Loader.step(0.95, "Membangun antarmuka...")
-
 -- ========================================================
 -- HIGH-END CYBER GUI DESIGN (SMITH GANTENG)
 -- ========================================================
@@ -5211,9 +4800,8 @@ MainFrame.BackgroundColor3 = Color3.fromRGB(8, 5, 12)
 MainFrame.BorderSizePixel = 0
 MainFrame.ClipsDescendants = true
 MainFrame.Active = true
-MainFrame.Visible = false -- ditampilkan oleh Loader.finish() dengan efek pop-in
+MainFrame.Visible = true
 MainFrame.Parent = ScreenGui
-Loader.main = MainFrame
 
 local MainCorner = Instance.new("UICorner", MainFrame)
 MainCorner.CornerRadius = UDim.new(0, 16)
@@ -6497,7 +6085,6 @@ do
 end
 
 -- ========================================================
--- ========================================================
 -- AUTO TAKE KOTORAN KAMBING (ProximityPrompt / tombol E)
 -- Target: BasePart "Kotoran_Kambing__Kotoran" dengan parent "KotoranKristal"
 -- ========================================================
@@ -6505,9 +6092,29 @@ local GoatDungAuto = (function()
     local State = { Running = false, Taken = 0, LastStatus = "OFF" }
     local TARGET_NAME = "Kotoran_Kambing__Kotoran"
     local PARENT_NAME = "KotoranKristal"
-    local SCAN_INTERVAL = 0.25
+    local SCAN_INTERVAL = 0.08
+    local RESCAN_EVERY = 1.0      -- scan penuh Workspace tiap 1 detik, di antaranya pakai cache
+    local cache, lastScan = {}, 0
     local worker = nil
     local busy = false
+
+    local function refreshCache()
+        local now = os.clock()
+        local stale = false
+        for _, obj in ipairs(cache) do
+            if not obj.Parent then stale = true break end
+        end
+        if (now - lastScan) < RESCAN_EVERY and not stale and #cache > 0 then return end
+        if (now - lastScan) < 0.25 then return end
+        lastScan = now
+        cache = {}
+        for _, obj in ipairs(Workspace:GetDescendants()) do
+            if obj:IsA("BasePart") and obj.Name == TARGET_NAME
+                and obj.Parent and obj.Parent.Name == PARENT_NAME then
+                table.insert(cache, obj)
+            end
+        end
+    end
 
     local function findPrompt()
         local best, bestDistance = nil, math.huge
@@ -6515,9 +6122,9 @@ local GoatDungAuto = (function()
         local root = character and character:FindFirstChild("HumanoidRootPart")
         if not root then return nil end
 
-        for _, obj in ipairs(Workspace:GetDescendants()) do
-            if obj:IsA("BasePart") and obj.Name == TARGET_NAME
-                and obj.Parent and obj.Parent.Name == PARENT_NAME then
+        refreshCache()
+        for _, obj in ipairs(cache) do
+            if obj.Parent then
                 local prompt = obj:FindFirstChildWhichIsA("ProximityPrompt", true)
                 if prompt and prompt.Enabled then
                     local distance = (obj.Position - root.Position).Magnitude
@@ -6561,7 +6168,7 @@ local GoatDungAuto = (function()
                         else
                             State.LastStatus = "Gagal mengambil"
                         end
-                        task.wait(0.35)
+                        task.wait(0.10)
                         busy = false
                     end
                 end
@@ -6583,7 +6190,7 @@ TernakPage.BackgroundTransparency = 1
 TernakPage.Visible = false
 TernakPage.ScrollBarThickness = 3
 TernakPage.ScrollBarImageColor3 = Color3.fromRGB(80, 85, 110)
-TernakPage.CanvasSize = UDim2.new(0, 0, 0, 510)
+TernakPage.CanvasSize = UDim2.new(0, 0, 0, 500)
 TernakPage.BorderSizePixel = 0
 TernakPage.Parent = ContentFrame
 
@@ -7175,8 +6782,638 @@ local function buildTernakPage()
         toggleRouteProfile(2)
         repaintRoutes()
     end))
+
 end
 buildTernakPage()
+
+-- ========================================================
+-- TAB TERPISAH: AUTO DOMBA (SLOT 1 CABAI, SLOT 2 DOMBA NATAL & DETEKSI PAKAN)
+-- ========================================================
+local DombaPage = (function()
+    local page = Instance.new("ScrollingFrame")
+    page.Name = "DombaPage"
+    page.Size = UDim2.new(1, 0, 1, 0)
+    page.BackgroundTransparency = 1
+    page.Visible = false
+    page.ScrollBarThickness = 3
+    page.ScrollBarImageColor3 = Color3.fromRGB(80, 85, 110)
+    page.CanvasSize = UDim2.new(0, 0, 0, 346)
+    page.BorderSizePixel = 0
+    page.Parent = ContentFrame
+
+    local SheepConfig = {
+        Slot1Tool         = "Cabai",
+        Slot2Tool         = "Domba Natal",
+        Slot2Tools        = { "Domba Natal", "Domba" },  -- Natal diutamakan, lalu domba biasa
+        PlaceDelay        = 0.50,
+        CarryDelay        = 0.20,
+        FeedDelay         = 0.15,
+        PlaceToCarryDelay = 0.20,   -- tunggu setelah taruh sebelum mulai gendong
+        CarryGap          = 0.05,   -- jeda antar domba saat gendong 1 per 1
+        PairDelay         = 0.10,   -- jeda antar putaran Taruh>Gendong
+        CarryAppearWait   = 2.00,   -- batas tunggu domba muncul bila belum ada setelah jeda
+        EquipSettleDelay  = 0.05,
+        FeedProbeCooldown = 1.5,
+        FeedSlots         = { 1, 2 },
+    }
+
+    local SheepState = {
+        PlaceRunning  = false,
+        CarryRunning  = false,
+        FeedRunning   = false,
+        PairRunning   = false,
+        PairStep      = nil,
+        PairCount     = 0,
+        Busy          = false,
+        LastId        = nil,
+        SelectedSlot  = nil,
+        PlaceCount    = 0,
+        CarryCount    = 0,
+        FeedFill      = 0,
+        FeedSkip      = 0,
+        PalungStatus  = {},
+        LastFeedProbe = {},
+    }
+
+    local function paintSwitch(btn, on)
+        local col = on and Color3.fromRGB(16, 185, 129) or Color3.fromRGB(45, 48, 65)
+        TweenService:Create(btn, TWEEN_FAST, { BackgroundColor3 = col }):Play()
+        btn.Text = on and "ON" or "OFF"
+    end
+
+    local function getTernakRF(name)
+        local ok, remote = pcall(function()
+            return ReplicatedStorage
+                :WaitForChild("NKSystem", 5)
+                :WaitForChild("Packages", 5)
+                :WaitForChild("Knit", 5)
+                :WaitForChild("Services", 5)
+                :WaitForChild("TernakService", 5)
+                :WaitForChild("RF", 5)
+                :WaitForChild(name, 5)
+        end)
+        if ok and remote and remote:IsA("RemoteFunction") then
+            return remote
+        end
+        return nil
+    end
+
+    local function getLocalSheepId()
+        local folder = Workspace:FindFirstChild("TernakLokal")
+        if not folder then return nil, nil end
+
+        for _, model in ipairs(folder:GetChildren()) do
+            if model:IsA("Model") then
+                local id = string.match(model.Name, "^Domba[^_]*_(.+)$")
+                if id and id ~= "" then
+                    return id, model
+                end
+            end
+        end
+        return nil, nil
+    end
+
+    -- Ambil SEMUA domba di Workspace.TernakLokal (nama model: Domba_<id>)
+    local function getAllLocalSheep()
+        local list = {}
+        local folder = Workspace:FindFirstChild("TernakLokal")
+        if not folder then return list end
+        for _, model in ipairs(folder:GetChildren()) do
+            if model:IsA("Model") then
+                local id = string.match(model.Name, "^Domba[^_]*_(.+)$")
+                if id and id ~= "" then
+                    table.insert(list, { id = id, model = model })
+                end
+            end
+        end
+        return list
+    end
+
+    local function invokeSheepRemote(remoteName, ...)
+        local remote = getTernakRF(remoteName)
+        if not remote then
+            warn("[Auto Domba] RemoteFunction " .. remoteName .. " tidak ditemukan")
+            return false, nil
+        end
+
+        local args = table.pack(...)
+        local okCall, result = pcall(function()
+            return remote:InvokeServer(table.unpack(args, 1, args.n))
+        end)
+
+        if not okCall then
+            warn("[Auto Domba] " .. remoteName .. " error: " .. tostring(result))
+            return false, nil
+        end
+
+        if type(result) == "table" and result.ok == true then
+            return true, result
+        end
+
+        return false, result
+    end
+
+    local function normalizeText(str)
+        return (string.lower(tostring(str or "")):gsub("[%s_%-]", ""))
+    end
+
+    local function matchesToolKeyword(item, keyword)
+        if not item:IsA("Tool") then return false end
+        local target = normalizeText(keyword)
+        local lname = normalizeText(item.Name)
+        if lname == target or string.find(lname, target, 1, true) then
+            return true
+        end
+        local okAttr, attrs = pcall(function() return item:GetAttributes() end)
+        if okAttr and attrs then
+            for _, v in pairs(attrs) do
+                local sv = normalizeText(v)
+                if sv == target or string.find(sv, target, 1, true) then
+                    return true
+                end
+            end
+        end
+        return false
+    end
+
+    -- Deteksi apakah Tool dengan kata kunci tertentu sedang di-equip (dipegang di Character)
+    local function isToolEquipped(keyword)
+        local character = LocalPlayer.Character
+        if not character then return false end
+        for _, item in ipairs(character:GetChildren()) do
+            if matchesToolKeyword(item, keyword) then
+                return true
+            end
+        end
+        return false
+    end
+
+    -- Auto equip Tool dari Backpack via Humanoid:EquipTool (deteksi dulu, skip bila sudah dipegang).
+    -- Tidak membuka tas / klik hotbar / tekan tombol angka.
+    -- Return: berhasil (boolean), baruGantiTool (boolean)
+    local function equipSlotTool(slotIndex, keyword)
+        if isToolEquipped(keyword) then
+            SheepState.SelectedSlot = slotIndex
+            return true, false
+        end
+
+        local backpack = LocalPlayer:FindFirstChildOfClass("Backpack")
+        local character = LocalPlayer.Character
+        local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+        if backpack and humanoid then
+            for _, item in ipairs(backpack:GetChildren()) do
+                if matchesToolKeyword(item, keyword) then
+                    local okEquip = pcall(function()
+                        humanoid:EquipTool(item)
+                    end)
+                    if okEquip then
+                        SheepState.SelectedSlot = slotIndex
+                        return true, true
+                    end
+                    break
+                end
+            end
+        end
+
+        return false, false
+    end
+
+    -- Equip domba untuk ditaruh: Domba Natal diutamakan, lalu domba biasa ("Domba").
+    -- Return: berhasil (boolean), baruGantiTool (boolean)
+    local function equipSheepTool()
+        -- Urut sesuai Slot2Tools: Domba Natal dulu; baru domba biasa bila Natal sudah habis/tidak ada.
+        -- equipSlotTool sudah mengecek "sudah terpegang" dulu, jadi tidak ada ganti tool yang sia-sia.
+        for _, keyword in ipairs(SheepConfig.Slot2Tools) do
+            local ok, switched = equipSlotTool(2, keyword)
+            if ok then return true, switched end
+        end
+        return false, false
+    end
+
+    -- Deteksi apakah palung pakan habis ("empty")
+    local function isFeedEmpty(slot)
+        local name = "palung_" .. tostring(slot)
+        local obj = TernakHub.findPalungObject and TernakHub.findPalungObject(name)
+        local status = "unknown"
+        if obj and TernakHub.readPalungState then
+            status = TernakHub.readPalungState(obj)
+        end
+        SheepState.PalungStatus[slot] = status
+
+        if status == "empty" then
+            return true
+        end
+        if status == "filled" then
+            return false
+        end
+
+        -- Jika status tidak terbaca di UI/Attribute, coba cek berkala sesuai FeedProbeCooldown
+        local now = os.clock()
+        local last = SheepState.LastFeedProbe[slot]
+        if not last or (now - last) >= SheepConfig.FeedProbeCooldown then
+            SheepState.LastFeedProbe[slot] = now
+            return true
+        end
+        return false
+    end
+
+    local statusCard = createModernCard(page, 52, 0)
+
+    local icon = Instance.new("TextLabel")
+    icon.Size = UDim2.new(0, 24, 0, 24)
+    icon.Position = UDim2.new(0, 10, 0.5, -12)
+    icon.BackgroundTransparency = 1
+    icon.Font = Enum.Font.GothamBold
+    icon.Text = "🐑"
+    icon.TextSize = 16
+    icon.Parent = statusCard
+
+    local titleLbl = Instance.new("TextLabel")
+    titleLbl.Size = UDim2.new(1, -46, 0, 16)
+    titleLbl.Position = UDim2.new(0, 40, 0, 7)
+    titleLbl.BackgroundTransparency = 1
+    titleLbl.Font = Enum.Font.GothamBold
+    titleLbl.Text = "AUTO DOMBA (S1: CABAI | S2: DOMBA NATAL)"
+    titleLbl.TextColor3 = Color3.fromRGB(240, 240, 250)
+    titleLbl.TextSize = 10
+    titleLbl.TextXAlignment = Enum.TextXAlignment.Left
+    titleLbl.Parent = statusCard
+
+    local statusLbl = Instance.new("TextLabel")
+    statusLbl.Size = UDim2.new(1, -46, 0, 16)
+    statusLbl.Position = UDim2.new(0, 40, 0, 26)
+    statusLbl.BackgroundTransparency = 1
+    statusLbl.Font = Enum.Font.Gotham
+    statusLbl.Text = "ID: menunggu TernakLokal"
+    statusLbl.TextColor3 = Color3.fromRGB(160, 190, 220)
+    statusLbl.TextSize = 8.5
+    statusLbl.TextXAlignment = Enum.TextXAlignment.Left
+    statusLbl.TextTruncate = Enum.TextTruncate.AtEnd
+    statusLbl.Parent = statusCard
+
+    local toggleCard = createModernCard(page, 122, 58)
+
+    local card2Title = Instance.new("TextLabel")
+    card2Title.Size = UDim2.new(1, -16, 0, 14)
+    card2Title.Position = UDim2.new(0, 10, 0, 6)
+    card2Title.BackgroundTransparency = 1
+    card2Title.Font = Enum.Font.GothamBold
+    card2Title.Text = "⚙️ KONTROL AUTO DOMBA"
+    card2Title.TextColor3 = Color3.fromRGB(99, 102, 241)
+    card2Title.TextSize = 8.5
+    card2Title.TextXAlignment = Enum.TextXAlignment.Left
+    card2Title.Parent = toggleCard
+
+    local function makeToggleRow(textLabel, yPos)
+        local lbl = Instance.new("TextLabel")
+        lbl.Size = UDim2.new(1, -76, 0, 20)
+        lbl.Position = UDim2.new(0, 10, 0, yPos)
+        lbl.BackgroundTransparency = 1
+        lbl.Font = Enum.Font.GothamBold
+        lbl.Text = textLabel
+        lbl.TextColor3 = Color3.fromRGB(230, 230, 245)
+        lbl.TextSize = 9
+        lbl.TextXAlignment = Enum.TextXAlignment.Left
+        lbl.TextTruncate = Enum.TextTruncate.AtEnd
+        lbl.Parent = toggleCard
+
+        local btn = Instance.new("TextButton")
+        btn.Size = UDim2.new(0, 48, 0, 20)
+        btn.Position = UDim2.new(1, -58, 0, yPos)
+        btn.BackgroundColor3 = Color3.fromRGB(45, 48, 65)
+        btn.BorderSizePixel = 0
+        btn.Font = Enum.Font.GothamBold
+        btn.Text = "OFF"
+        btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+        btn.TextSize = 9
+        btn.AutoButtonColor = false
+        btn.Parent = toggleCard
+        Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
+        return lbl, btn
+    end
+
+    local placeLbl, placeBtn = makeToggleRow("📥 Auto Taruh Domba (Natal & Biasa)", 24)
+    local carryLbl, carryBtn = makeToggleRow("🐑 Auto Gendong Domba", 48)
+    local feedLbl, feedBtn   = makeToggleRow("🌾 Auto Pakan (Auto Equip Cabai)", 72)
+    local pairLbl, pairBtn   = makeToggleRow("📥🐑 Taruh > Tunggu > Gendong 1x1", 96)
+
+    local delayCard = createModernCard(page, 148, 186)
+
+    local delayTitle = Instance.new("TextLabel")
+    delayTitle.Size = UDim2.new(1, -16, 0, 14)
+    delayTitle.Position = UDim2.new(0, 10, 0, 6)
+    delayTitle.BackgroundTransparency = 1
+    delayTitle.Font = Enum.Font.GothamBold
+    delayTitle.Text = "⏱️ SETTING DELAY DOMBA (DETIK)"
+    delayTitle.TextColor3 = Color3.fromRGB(99, 102, 241)
+    delayTitle.TextSize = 8.5
+    delayTitle.TextXAlignment = Enum.TextXAlignment.Left
+    delayTitle.Parent = delayCard
+
+    local function makeDelayControl(labelText, yPos, configKey, minVal, maxVal, stepVal)
+        local lbl = Instance.new("TextLabel")
+        lbl.Size = UDim2.new(1, -124, 0, 24)
+        lbl.Position = UDim2.new(0, 10, 0, yPos)
+        lbl.BackgroundTransparency = 1
+        lbl.Font = Enum.Font.GothamBold
+        lbl.Text = labelText
+        lbl.TextColor3 = Color3.fromRGB(225, 230, 245)
+        lbl.TextSize = 8.5
+        lbl.TextXAlignment = Enum.TextXAlignment.Left
+        lbl.Parent = delayCard
+
+        local box = Instance.new("Frame")
+        box.Size = UDim2.new(0, 104, 0, 24)
+        box.Position = UDim2.new(1, -114, 0, yPos)
+        box.BackgroundColor3 = Color3.fromRGB(15, 16, 24)
+        box.BorderSizePixel = 0
+        box.Parent = delayCard
+        Instance.new("UICorner", box).CornerRadius = UDim.new(0, 6)
+        local st = Instance.new("UIStroke", box)
+        st.Color = Color3.fromRGB(42, 46, 66)
+        st.Thickness = 1
+
+        local minusBtn = Instance.new("TextButton")
+        minusBtn.Size = UDim2.new(0, 24, 1, 0)
+        minusBtn.Position = UDim2.new(0, 0, 0, 0)
+        minusBtn.BackgroundColor3 = Color3.fromRGB(30, 33, 48)
+        minusBtn.BorderSizePixel = 0
+        minusBtn.Font = Enum.Font.GothamBold
+        minusBtn.Text = "−"
+        minusBtn.TextColor3 = Color3.fromRGB(200, 205, 230)
+        minusBtn.TextSize = 12
+        minusBtn.AutoButtonColor = false
+        minusBtn.Parent = box
+        Instance.new("UICorner", minusBtn).CornerRadius = UDim.new(0, 5)
+
+        local plusBtn = Instance.new("TextButton")
+        plusBtn.Size = UDim2.new(0, 24, 1, 0)
+        plusBtn.Position = UDim2.new(1, -24, 0, 0)
+        plusBtn.BackgroundColor3 = Color3.fromRGB(30, 33, 48)
+        plusBtn.BorderSizePixel = 0
+        plusBtn.Font = Enum.Font.GothamBold
+        plusBtn.Text = "+"
+        plusBtn.TextColor3 = Color3.fromRGB(200, 205, 230)
+        plusBtn.TextSize = 12
+        plusBtn.AutoButtonColor = false
+        plusBtn.Parent = box
+        Instance.new("UICorner", plusBtn).CornerRadius = UDim.new(0, 5)
+
+        local input = Instance.new("TextBox")
+        input.Size = UDim2.new(1, -52, 1, 0)
+        input.Position = UDim2.new(0, 26, 0, 0)
+        input.BackgroundTransparency = 1
+        input.Font = Enum.Font.GothamBold
+        input.Text = string.format("%.2f", SheepConfig[configKey])
+        input.TextColor3 = Color3.fromRGB(245, 245, 255)
+        input.TextSize = 9.5
+        input.ClearTextOnFocus = false
+        input.Parent = box
+
+        local function setVal(v)
+            v = math.clamp(math.round(v * 100) / 100, minVal, maxVal)
+            SheepConfig[configKey] = v
+            input.Text = string.format("%.2f", v)
+        end
+
+        table.insert(Connections, minusBtn.Activated:Connect(function()
+            setVal(SheepConfig[configKey] - stepVal)
+        end))
+        table.insert(Connections, plusBtn.Activated:Connect(function()
+            setVal(SheepConfig[configKey] + stepVal)
+        end))
+        table.insert(Connections, input.FocusLost:Connect(function()
+            local n = tonumber(input.Text)
+            if n then setVal(n) else input.Text = string.format("%.2f", SheepConfig[configKey]) end
+        end))
+    end
+
+    makeDelayControl("📥 Delay Taruh Domba:", 24, "PlaceDelay", 0.10, 60.0, 0.10)
+    makeDelayControl("🐑 Delay Gendong Domba:", 54, "CarryDelay", 0.10, 60.0, 0.10)
+    makeDelayControl("🌾 Delay Kasih Pakan:", 84, "FeedDelay", 0.10, 60.0, 0.10)
+    makeDelayControl("⏱ Tunggu Taruh>Gendong:", 114, "PlaceToCarryDelay", 0.10, 60.0, 0.10)
+
+    local function stopDombaWorkers()
+        SheepState.PlaceRunning = false
+        SheepState.CarryRunning = false
+        SheepState.FeedRunning  = false
+        SheepState.PairRunning  = false
+    end
+
+    local function palungWord(s)
+        if s == "empty" then return "habis" elseif s == "filled" then return "ada" end
+        return "?"
+    end
+
+    -- ====== TARUH > TUNGGU 1 DETIK > GENDONG 1 PER 1 (berulang) ======
+    local function pairActive()
+        return SheepState.PairRunning and isScriptRunning
+    end
+
+    local function pairWaitIdle()
+        while SheepState.Busy and pairActive() do
+            task.wait(0.05)
+        end
+        return pairActive()
+    end
+
+    local function pairWait(seconds)
+        local deadline = os.clock() + seconds
+        while pairActive() and os.clock() < deadline do
+            task.wait(math.min(0.05, math.max(0, deadline - os.clock())))
+        end
+        return pairActive()
+    end
+
+    table.insert(Connections, pairBtn.Activated:Connect(function()
+        SheepState.PairRunning = not SheepState.PairRunning
+        paintSwitch(pairBtn, SheepState.PairRunning)
+        if SheepState.PairRunning then
+            -- menggantikan toggle terpisah agar tidak saling rebutan tool/Busy
+            SheepState.PlaceRunning = false
+            SheepState.CarryRunning = false
+            paintSwitch(placeBtn, false)
+            paintSwitch(carryBtn, false)
+            task.spawn(function()
+                while pairActive() do
+                    -- 1) Taruh domba (Natal dulu, lalu biasa)
+                    SheepState.PairStep = "Taruh"
+                    if not pairWaitIdle() then break end
+                    SheepState.Busy = true
+                    local equipped, switched = equipSheepTool()
+                    if switched then task.wait(SheepConfig.EquipSettleDelay) end
+                    local placed = false
+                    if equipped then
+                        placed = invokeSheepRemote("TaruhDomba") and true or false
+                        if placed then SheepState.PlaceCount += 1 end
+                    end
+                    SheepState.Busy = false
+
+                    -- 2) Tunggu (default 1 detik)
+                    SheepState.PairStep = "Tunggu"
+                    if not pairWait(SheepConfig.PlaceToCarryDelay) then break end
+
+                    -- 3) Gendong 1 per 1, langsung tanpa delay putaran
+                    SheepState.PairStep = "Gendong"
+                    if placed then
+                        local deadline = os.clock() + SheepConfig.CarryAppearWait
+                        while pairActive() and #getAllLocalSheep() == 0 and os.clock() < deadline do
+                            task.wait(0.05)
+                        end
+                    end
+                    for _, sheep in ipairs(getAllLocalSheep()) do
+                        if not pairWaitIdle() then break end
+                        if sheep.model.Parent then
+                            SheepState.Busy = true
+                            SheepState.LastId = sheep.id
+                            local ok = invokeSheepRemote("GendongDomba", sheep.id)
+                            if not ok then
+                                ok = invokeSheepRemote("GendongDomba", sheep.model)
+                            end
+                            if ok then SheepState.CarryCount += 1 end
+                            SheepState.Busy = false
+                            task.wait(SheepConfig.CarryGap)
+                        end
+                    end
+
+                    if not pairActive() then break end
+                    SheepState.PairCount += 1
+                    task.wait(SheepConfig.PairDelay)
+                end
+                SheepState.PairStep = nil
+                SheepState.Busy = false
+            end)
+        end
+    end))
+
+    table.insert(Connections, placeBtn.Activated:Connect(function()
+        SheepState.PlaceRunning = not SheepState.PlaceRunning
+        paintSwitch(placeBtn, SheepState.PlaceRunning)
+        if SheepState.PlaceRunning and SheepState.PairRunning then
+            SheepState.PairRunning = false
+            paintSwitch(pairBtn, false)
+        end
+        if SheepState.PlaceRunning then
+            task.spawn(function()
+                while SheepState.PlaceRunning and isScriptRunning do
+                    if not SheepState.Busy then
+                        SheepState.Busy = true
+                        local equipped, switched = equipSheepTool()
+                        if switched then task.wait(SheepConfig.EquipSettleDelay) end
+                        if equipped then
+                            local ok = invokeSheepRemote("TaruhDomba")
+                            if ok then SheepState.PlaceCount += 1 end
+                        end
+                        SheepState.Busy = false
+                    end
+                    task.wait(SheepConfig.PlaceDelay)
+                end
+            end)
+        end
+    end))
+
+    table.insert(Connections, carryBtn.Activated:Connect(function()
+        SheepState.CarryRunning = not SheepState.CarryRunning
+        paintSwitch(carryBtn, SheepState.CarryRunning)
+        if SheepState.CarryRunning and SheepState.PairRunning then
+            SheepState.PairRunning = false
+            paintSwitch(pairBtn, false)
+        end
+        if SheepState.CarryRunning then
+            task.spawn(function()
+                while SheepState.CarryRunning and isScriptRunning do
+                    if not SheepState.Busy then
+                        for _, sheep in ipairs(getAllLocalSheep()) do
+                            if not (SheepState.CarryRunning and isScriptRunning) then break end
+                            if sheep.model.Parent then
+                                SheepState.LastId = sheep.id
+                                SheepState.Busy = true
+                                -- ID diambil dari nama Workspace.TernakLokal.Domba_<id>
+                                local ok = invokeSheepRemote("GendongDomba", sheep.id)
+                                if not ok then
+                                    -- Cadangan: kirim objek modelnya
+                                    ok = invokeSheepRemote("GendongDomba", sheep.model)
+                                end
+                                if ok then SheepState.CarryCount += 1 end
+                                SheepState.Busy = false
+                                task.wait(0.15)
+                            end
+                        end
+                    end
+                    task.wait(SheepConfig.CarryDelay)
+                end
+            end)
+        end
+    end))
+
+    table.insert(Connections, feedBtn.Activated:Connect(function()
+        SheepState.FeedRunning = not SheepState.FeedRunning
+        paintSwitch(feedBtn, SheepState.FeedRunning)
+        if SheepState.FeedRunning then
+            task.spawn(function()
+                while SheepState.FeedRunning and isScriptRunning do
+                    local fedAny = false
+                    for _, slot in ipairs(SheepConfig.FeedSlots) do
+                        if not (SheepState.FeedRunning and isScriptRunning) then break end
+                        if isFeedEmpty(slot) then
+                            while SheepState.Busy and SheepState.FeedRunning and isScriptRunning do
+                                task.wait(0.05)
+                            end
+                            if not (SheepState.FeedRunning and isScriptRunning) then break end
+
+                            SheepState.Busy = true
+                            local equipped, switched = equipSlotTool(1, SheepConfig.Slot1Tool)
+                            if switched then task.wait(SheepConfig.EquipSettleDelay) end
+
+                            local ok = equipped and invokeSheepRemote("IsiPakan", slot)
+                            if ok then
+                                SheepState.FeedFill += 1
+                                fedAny = true
+                            else
+                                SheepState.FeedSkip += 1
+                            end
+                            SheepState.Busy = false
+                            task.wait(SheepConfig.FeedDelay)
+                        end
+                    end
+
+                    -- Jika Auto Taruh Domba aktif, kembali equip Domba Natal setelah kasih pakan
+                    if fedAny and SheepState.PlaceRunning and not SheepState.Busy then
+                        SheepState.Busy = true
+                        equipSheepTool()
+                        SheepState.Busy = false
+                    end
+
+                    feedLbl.Text = string.format("🌾 Pakan (P1:%s P2:%s | %d ok)",
+                        palungWord(SheepState.PalungStatus[1]),
+                        palungWord(SheepState.PalungStatus[2]),
+                        SheepState.FeedFill)
+                    task.wait(0.3)
+                end
+            end)
+        end
+    end))
+
+    task.spawn(function()
+        while page.Parent and ScreenGui.Parent do
+            local id = getLocalSheepId()
+            statusLbl.Text = id
+                and string.format("ID: %s | Taruh: %d | Gendong: %d | Pakan: %d", id, SheepState.PlaceCount, SheepState.CarryCount, SheepState.FeedFill)
+                or string.format("ID: menunggu Domba_<ID> | Taruh: %d | Gendong: %d", SheepState.PlaceCount, SheepState.CarryCount)
+            if not SheepState.PlaceRunning then paintSwitch(placeBtn, false) end
+            if not SheepState.CarryRunning then paintSwitch(carryBtn, false) end
+            if not SheepState.FeedRunning then paintSwitch(feedBtn, false) end
+            if not SheepState.PairRunning then paintSwitch(pairBtn, false) end
+            pairLbl.Text = (SheepState.PairRunning and SheepState.PairStep)
+                and string.format("📥🐑 Putaran #%d (%s)", SheepState.PairCount + 1, SheepState.PairStep)
+                or "📥🐑 Taruh > Tunggu > Gendong 1x1"
+            task.wait(0.6)
+        end
+        stopDombaWorkers()
+    end)
+
+    return page
+end)()
 
 -- ========================================================
 -- BLINDBOX PAGE (AUTO GACHA PAKAI UANG + BUKA 10 BOX)
@@ -8197,7 +8434,7 @@ local KadoSantaPage = (function()
     logDesc.TextYAlignment = Enum.TextYAlignment.Top
     logDesc.Parent = logCard
 
-        -- ========================================================
+    -- ========================================================
     -- SETTINGAN DELAY (tombol - / + atau ketik angka langsung)
     -- ========================================================
     local delayHeader = Instance.new("TextLabel")
@@ -8424,6 +8661,7 @@ local TAB_MAP = {
     Tenant = { page = TenantPage, btn = TabTenantBtn },
     Afk   = { page = AfkPage,   btn = TabAfkBtn },
     Ternak = { page = TernakPage, btn = TabTernakBtn },
+    Domba = { page = DombaPage, btn = createTabPill("🐑  DOMBA") },
     Blindbox = { page = BlindboxPage, btn = createTabPill("🎁  BLINDBOX") },
     Detect   = { page = DetectPage,   btn = createTabPill("🛡️  DETECT") },
     Jam      = { page = JamAjaibPage, btn = createTabPill("⏰  JAM AJAIB") },
@@ -8438,7 +8676,7 @@ local TAB_MAP = {
 for _, key in ipairs({ "Tenant", "Afk", "Detect" }) do
     TAB_MAP[key].btn.Visible = false
 end
-TabBar.CanvasSize = UDim2.new(0, 0, 0, 6 * 36 + 10) -- 9 tab - 3 tersembunyi = 6
+TabBar.CanvasSize = UDim2.new(0, 0, 0, 7 * 36 + 10) -- 10 tab - 3 tersembunyi = 7
 
 local function switchTab(tab)
     for name, entry in pairs(TAB_MAP) do
@@ -8471,6 +8709,7 @@ table.insert(Connections, TabCleanBtn.Activated:Connect(function() switchTab("Cl
 table.insert(Connections, TabTenantBtn.Activated:Connect(function() switchTab("Tenant") end))
 table.insert(Connections, TabAfkBtn.Activated:Connect(function() switchTab("Afk") end))
 table.insert(Connections, TabTernakBtn.Activated:Connect(function() switchTab("Ternak") end))
+table.insert(Connections, TAB_MAP.Domba.btn.Activated:Connect(function() switchTab("Domba") end))
 table.insert(Connections, TAB_MAP.Blindbox.btn.Activated:Connect(function() switchTab("Blindbox") end))
 table.insert(Connections, TAB_MAP.Detect.btn.Activated:Connect(function() switchTab("Detect") end))
 table.insert(Connections, TAB_MAP.Jam.btn.Activated:Connect(function() switchTab("Jam") end))
@@ -8779,7 +9018,6 @@ local function shutdown()
     safeStop(function() if BlindboxHub and BlindboxHub.stopAll then BlindboxHub.stopAll() end end)
     safeStop(function() if JamAjaibHub and JamAjaibHub.stopAll then JamAjaibHub.stopAll() end end)
     safeStop(function() if KadoSantaHub and KadoSantaHub.stopAll then KadoSantaHub.stopAll() end end)
-    safeStop(function() if Loader and Loader.destroy then Loader.destroy() end end)
 
     for _, conn in ipairs(Connections) do
         if conn and conn.Disconnect then
@@ -8797,6 +9035,3 @@ do
     local genv = (typeof(getgenv) == "function" and getgenv()) or _G
     genv.__IndoKostShutdown = shutdown
 end
-
--- Selesai memuat: tutup loading screen & tampilkan GUI
-task.spawn(Loader.finish)
