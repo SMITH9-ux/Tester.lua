@@ -1,20 +1,4 @@
---[[
-    ╔═══════════════════════════════════════════════════════════════╗
-    ║                 ⚡ INDO-KOST ULTRA HUB v2.5 ⚡                 ║
-    ║                    👑 SMITH GANTENG 👑                        ║
-    ║       Modern Cyber Dark Edition - All-In-One Automation       ║
-    ║  - Auto Plant: Multi-Plot Selection + Auto TP ke Plot         ║
-    ║  - Auto Clean: Remote Signal + Auto Prompt + TP Jarak Jauh    ║
-    ║  - Anti-AFK: Cegah Kick Idle 20 Menit (Tombol Terpisah)       ║
-    ║  - Alur Clean: Bersih > Tunggu Sampah > Ambil > Buang         ║
-    ║  - Anti-Detect: Jitter TP + Random Delay + Rate Limit         ║
-    ║  - Kompatibel multi-executor (fallback otomatis)              ║
-    ║  - Auto Acc Penyewa + Spin Gratis saat 10 Penyewa (Terpisah)  ║
-    ║  - High-End Glassmorphism UI with UIGradient & Micro-Tweens   ║
-    ╚═══════════════════════════════════════════════════════════════╝
---]]
 
--- SERVICES
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -30,11 +14,40 @@ if not okVirtualUser then VirtualUser = nil end
 local LocalPlayer = Players.LocalPlayer
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 
--- ========================================================
--- CONFIGURATION & STATE
--- ========================================================
+
 local isScriptRunning = true
 local Connections = {}
+
+local getWorldDescendants = (function()
+    local list, index, count = nil, {}, 0
+
+    local function add(obj)
+        if index[obj] then return end
+        count += 1
+        list[count] = obj
+        index[obj] = count
+    end
+
+    local function remove(obj)
+        local i = index[obj]
+        if not i then return end
+        local last = list[count]
+        list[i] = last
+        index[last] = i
+        list[count] = nil
+        index[obj] = nil
+        count -= 1
+    end
+
+    return function()
+        if list then return list end
+        list = {}
+        table.insert(Connections, Workspace.DescendantAdded:Connect(add))
+        table.insert(Connections, Workspace.DescendantRemoving:Connect(remove))
+        for _, obj in ipairs(Workspace:GetDescendants()) do add(obj) end
+        return list
+    end
+end)()
 
 -- 1. Auto Plant Configuration
 local PlantConfig = {
@@ -307,7 +320,7 @@ local function autoDetectOwnKosan()
 
     -- 2. Fallback: pindai langsung semua descendant Workspace (lebih lambat, dipakai kalau cara 1 gagal)
     if not best then
-        for _, obj in ipairs(Workspace:GetDescendants()) do
+        for _, obj in ipairs(getWorldDescendants()) do
             if obj:IsA("Model") or obj:IsA("BasePart") then
                 local byName = nameMatchesMe(obj)
                 if byName then best = byName break end
@@ -450,7 +463,7 @@ local function findNearestDirt()
     local rootPos = char.HumanoidRootPart.Position
 
     local nearest, minDist = nil, CleanState.Radius
-    for _, obj in ipairs(Workspace:GetDescendants()) do
+    for _, obj in ipairs(getWorldDescendants()) do
         if obj:IsA("BasePart") and obj.Name:lower() == CleanConfig.TargetName:lower() then
             if obj.Material == CleanConfig.TargetMaterial then
                 local dist = (obj.Position - rootPos).Magnitude
@@ -608,7 +621,7 @@ local function findNearestTrashPrompt(isDispose)
     local best, bestDist = nil, math.huge   -- terdekat (atau terdekat milik sendiri)
     local fb, fbDist = nil, math.huge       -- cadangan: terdekat dari jangkar kosan
 
-    for _, obj in ipairs(Workspace:GetDescendants()) do
+    for _, obj in ipairs(getWorldDescendants()) do
         if obj:IsA("ProximityPrompt") and obj.Enabled then
             local sig = promptSignature(obj)
             local isBin = hasKeyword(sig, TrashConfig.DisposeKeywords)
@@ -1874,7 +1887,7 @@ local TernakHub = (function()
         local origin = hrp and hrp.Position
 
         local best, bestOwned, bestDist = nil, false, math.huge
-        for _, obj in ipairs(Workspace:GetDescendants()) do
+        for _, obj in ipairs(getWorldDescendants()) do
             if string.lower(obj.Name) == lname and (obj:IsA("BasePart") or obj:IsA("Model") or obj:IsA("Folder")) then
                 local owned = isOwnedByMe(obj, tokens)
                 local dist = 0
@@ -2076,7 +2089,7 @@ local TernakHub = (function()
 
         -- 1. Cari ProximityPrompt di Workspace (aksi convert / masukkan kotoran / pupuk)
         local bestPrompt, bestPromptPos, bestPromptScore, bestPromptDist = nil, nil, -1, math.huge
-        for _, obj in ipairs(Workspace:GetDescendants()) do
+        for _, obj in ipairs(getWorldDescendants()) do
             if obj:IsA("ProximityPrompt") and obj.Enabled then
                 local act = string.lower(obj.ActionText or "")
                 local objTxt = string.lower(obj.ObjectText or "")
@@ -2119,7 +2132,7 @@ local TernakHub = (function()
 
         -- 2. Cari Model / BasePart di Workspace dengan nama mengandung kata kunci convert
         local bestObj, bestObjPos, bestObjScore, bestObjDist = nil, nil, -1, math.huge
-        for _, obj in ipairs(Workspace:GetDescendants()) do
+        for _, obj in ipairs(getWorldDescendants()) do
             if (obj:IsA("BasePart") or obj:IsA("Model")) and not obj:IsDescendantOf(char) then
                 local lname = string.lower(obj.Name)
                 local matched = false
@@ -2507,7 +2520,7 @@ local TernakHub = (function()
         local best, bestOwned, bestQuality, bestDist = nil, false, 0, math.huge
         local count = 0
 
-        for _, obj in ipairs(Workspace:GetDescendants()) do
+        for _, obj in ipairs(getWorldDescendants()) do
             if obj:IsA("BasePart") or obj:IsA("Model") or obj:IsA("ProximityPrompt") then
                 local lname = string.lower(obj.Name)
                 local quality = 0
@@ -2652,7 +2665,7 @@ local TernakHub = (function()
         local lname = string.lower(name)
         local tokens = ownerTokens()
         local list = {}
-        for _, obj in ipairs(Workspace:GetDescendants()) do
+        for _, obj in ipairs(getWorldDescendants()) do
             if string.lower(obj.Name) == lname and (obj:IsA("BasePart") or obj:IsA("Model") or obj:IsA("Folder")) then
                 local pos = objPosition(obj)
                 if pos then
@@ -2744,7 +2757,7 @@ local TernakHub = (function()
         local keywords = prof and prof.PlotKeywords or nil
         local bestPos, bestObj, bestScore, bestDist, bestOwned = nil, nil, -1, math.huge, false
 
-        for _, obj in ipairs(Workspace:GetDescendants()) do
+        for _, obj in ipairs(getWorldDescendants()) do
             if string.lower(obj.Name) == lname and (obj:IsA("BasePart") or obj:IsA("Model") or obj:IsA("Folder")) then
                 local pos = objPosition(obj)
                 if pos then
@@ -3020,20 +3033,21 @@ local TernakHub = (function()
 end)()
 
 -- ========================================================
--- AUTO GACHA BLINDBOX PAKAI UANG (SpinX10WithMoney + ClaimOneMultiReward)
--- Satu putaran: reset -> spin x10 pakai uang -> buka 10 box satu per satu -> istirahat -> ulang.
+-- AUTO GACHA BLINDBOX (INSTAN) - SpinX10WithMoney / SpinX10Natal + ClaimOneMultiReward
+-- Satu putaran: spin x10 -> klaim 10 box sekaligus (instan) -> ulang.
+-- Jeda buka box = 0 -> instan (10 box dikirim bersamaan), > 0 -> satu per satu.
 -- Dibungkus satu fungsi agar tidak menambah variabel local di tingkat atas.
 -- ========================================================
 local BlindboxHub = (function()
     local GachaConfig = {
         SpinMode = "MONEY",      -- "MONEY" (SpinX10WithMoney) | "GOLD" (SpinX10Natal)
-        ClaimDelay = 0.20,       -- jeda membuka tiap box (detik)
-        CycleCooldown = 2.0      -- jeda istirahat sebelum putaran 10x berikutnya
+        ClaimDelay = 0,          -- jeda buka tiap box (detik). 0 = klaim 10 box sekaligus (instan)
+        CycleCooldown = 0.05     -- jeda antar putaran 10x
     }
 
     local GachaState = {
         Running = false,
-        Phase = "IDLE",          -- IDLE, RESET, SPINNING, OPENING, COMPLETED, ERROR
+        Phase = "IDLE",          -- IDLE, SPINNING, OPENING, COMPLETED, ERROR
         BoxesOpened = 0,
         TotalOpened = 0,
         CycleCount = 0,
@@ -3043,10 +3057,10 @@ local BlindboxHub = (function()
 
     local cb = { blindbox = function() end } -- diisi oleh GUI
 
-    -- REMOTE RETRIEVAL
     local spinMoneyRF = nil
     local spinGoldRF = nil
     local claimRF = nil
+    local workerThread = nil
 
     local function getGachaRemote(name)
         local rf = nil
@@ -3063,22 +3077,18 @@ local BlindboxHub = (function()
         return rf
     end
 
-    -- PARSER HASIL ITEM DARI SERVER
     local function parseItemNames(raw)
         local items = {}
         if type(raw) ~= "table" then return items end
 
         local function checkTable(t, depth)
-            if depth > 4 then return end
-            if type(t) ~= "table" then return end
-
+            if depth > 4 or type(t) ~= "table" then return end
             local name = t.nama or t.name or t.Nama or t.Name or t.Item or t.Reward
             if name then
                 local qty = t.jumlah or t.count or t.amount or t.stok or 1
                 table.insert(items, string.format("%s (x%s)", tostring(name), tostring(qty)))
                 return
             end
-
             for _, val in pairs(t) do
                 if type(val) == "table" then
                     checkTable(val, depth + 1)
@@ -3092,75 +3102,34 @@ local BlindboxHub = (function()
         return items
     end
 
-    -- INVOKE REMOTES
-    local function doSpinWithMoney()
-        if not spinMoneyRF or not spinMoneyRF.Parent then
-            spinMoneyRF = getGachaRemote("SpinX10WithMoney")
+    -- return: berhasil?, hasil pertama dari server, remote (di-cache ulang kalau hilang)
+    local function invokeGacha(cachedRF, remoteName, ...)
+        if not cachedRF or not cachedRF.Parent then
+            cachedRF = getGachaRemote(remoteName)
         end
-        if not spinMoneyRF then
-            warn("[AutoGacha]: Remote GachaService.SpinX10WithMoney tidak ditemukan")
-            return false, nil
-        end
-
-        local ok, res = pcall(function()
-            return spinMoneyRF:InvokeServer()
-        end)
-        return ok, res
-    end
-
-    local function doSpinWithGold()
-        if not spinGoldRF or not spinGoldRF.Parent then
-            spinGoldRF = getGachaRemote("SpinX10Natal")
-        end
-        if not spinGoldRF then
-            warn("[AutoGacha]: Remote GachaService.SpinX10Natal tidak ditemukan")
-            return false, nil
+        if not cachedRF then
+            warn("[AutoGacha]: Remote GachaService." .. remoteName .. " tidak ditemukan")
+            return false, nil, cachedRF
         end
 
+        local args = table.pack(...)
         local ok, packed = pcall(function()
-            return table.pack(spinGoldRF:InvokeServer())
+            return table.pack(cachedRF:InvokeServer(table.unpack(args, 1, args.n)))
         end)
         if not ok or type(packed) ~= "table" then
-            return false, packed
+            return false, packed, cachedRF
         end
-        return true, packed[1]
+        return true, packed[1], cachedRF
     end
-
-    local function doClaimReward(boxIndex)
-        if not claimRF or not claimRF.Parent then
-            claimRF = getGachaRemote("ClaimOneMultiReward")
-        end
-        if not claimRF then
-            warn("[AutoGacha]: Remote GachaService.ClaimOneMultiReward tidak ditemukan")
-            return false, nil
-        end
-
-        local ok, res = pcall(function()
-            -- Mengirim boxIndex (1..10) agar hadiah masuk ke tas inventori
-            return claimRF:InvokeServer(boxIndex or 1)
-        end)
-        return ok, res
-    end
-
-    -- LOGIKA AUTO GACHA LOOP
-    local workerThread = nil
 
     local function updateUI()
-        print(string.format("[AutoGacha] %s | Box %d/10 | Putaran %d | %s",
-            GachaState.Phase, GachaState.BoxesOpened, GachaState.CycleCount, GachaState.LastResultText))
         cb.blindbox()
     end
 
     local function runGachaCycle()
-        -- 1. RESET STATE & HASIL SEBELUMNYA
-        GachaState.Phase = "RESET"
         GachaState.BoxesOpened = 0
         table.clear(GachaState.CurrentResults)
-        GachaState.LastResultText = "Mereset data putaran lama... Bersiap memutar."
-        updateUI()
-        task.wait(0.3)
 
-        -- 2. PUTAR GACHA 10X (UANG / GOLD NATAL)
         local isGold = (GachaConfig.SpinMode == "GOLD")
         GachaState.Phase = "SPINNING"
         GachaState.LastResultText = isGold
@@ -3170,10 +3139,11 @@ local BlindboxHub = (function()
 
         local okSpin, spinRes
         if isGold then
-            okSpin, spinRes = doSpinWithGold()
+            okSpin, spinRes, spinGoldRF = invokeGacha(spinGoldRF, "SpinX10Natal")
         else
-            okSpin, spinRes = doSpinWithMoney()
+            okSpin, spinRes, spinMoneyRF = invokeGacha(spinMoneyRF, "SpinX10WithMoney")
         end
+
         if not okSpin or not spinRes then
             GachaState.Phase = "ERROR"
             GachaState.LastResultText = "Gagal menghubungi server gacha!"
@@ -3193,23 +3163,45 @@ local BlindboxHub = (function()
         local parsedItems = parseItemNames(rawResults)
         GachaState.CurrentResults = parsedItems
 
-        -- 3. BUKA SATU PER SATU HINGGA TOTAL 10 BOX
         GachaState.Phase = "OPENING"
-        for boxIndex = 1, 10 do
-            if not GachaState.Running or not isScriptRunning then break end
+        updateUI()
 
-            local okClaim, claimRes = doClaimReward(boxIndex)
-            GachaState.BoxesOpened = boxIndex
-            GachaState.TotalOpened += 1
+        if GachaConfig.ClaimDelay <= 0 then
+            -- INSTAN: kirim klaim 10 box sekaligus
+            local doneCount = 0
+            for boxIndex = 1, 10 do
+                if not GachaState.Running or not isScriptRunning then break end
+                task.spawn(function()
+                    local okClaim, _, updatedClaimRF = invokeGacha(claimRF, "ClaimOneMultiReward", boxIndex)
+                    if updatedClaimRF then claimRF = updatedClaimRF end
+                    doneCount += 1
+                    GachaState.BoxesOpened = doneCount
+                    if okClaim then
+                        GachaState.TotalOpened += 1
+                    end
+                end)
+            end
 
-            local itemName = parsedItems[boxIndex] or ("Box #" .. boxIndex)
-            GachaState.LastResultText = string.format("Membuka Box %d/10: %s", boxIndex, tostring(itemName))
-            updateUI()
-
-            task.wait(GachaConfig.ClaimDelay)
+            local startWait = os.clock()
+            while doneCount < 10 and (os.clock() - startWait) < 1.5 and GachaState.Running and isScriptRunning do
+                task.wait(0.02)
+            end
+            GachaState.BoxesOpened = 10
+        else
+            -- satu per satu dengan jeda
+            for boxIndex = 1, 10 do
+                if not GachaState.Running or not isScriptRunning then break end
+                local okClaim, _, updatedClaimRF = invokeGacha(claimRF, "ClaimOneMultiReward", boxIndex)
+                if updatedClaimRF then claimRF = updatedClaimRF end
+                GachaState.BoxesOpened = boxIndex
+                if okClaim then
+                    GachaState.TotalOpened += 1
+                end
+                updateUI()
+                task.wait(GachaConfig.ClaimDelay)
+            end
         end
 
-        -- 4. SELESAI 10 BOX & TAMPILKAN HASIL AKHIR
         GachaState.Phase = "COMPLETED"
         GachaState.CycleCount += 1
 
@@ -3227,23 +3219,25 @@ local BlindboxHub = (function()
             GachaState.LastResultText = "10 Box Selesai! Hadiah berhasil masuk ke tas."
         end
         updateUI()
-
         return true
     end
 
     local function startGachaWorker()
         if workerThread then return end
+        GachaState.Running = true
         workerThread = task.spawn(function()
             while GachaState.Running and isScriptRunning do
                 local success = runGachaCycle()
                 if not GachaState.Running or not isScriptRunning then break end
-
                 if success then
-                    task.wait(GachaConfig.CycleCooldown)
+                    if GachaConfig.CycleCooldown > 0 then
+                        task.wait(GachaConfig.CycleCooldown)
+                    end
                 else
-                    task.wait(2.5) -- Jeda jika uang habis atau error
+                    task.wait(2.0)
                 end
             end
+            GachaState.Running = false
             GachaState.Phase = "IDLE"
             workerThread = nil
             updateUI()
@@ -3253,7 +3247,7 @@ local BlindboxHub = (function()
     local function stopGachaWorker()
         GachaState.Running = false
         if workerThread then
-            task.cancel(workerThread)
+            pcall(task.cancel, workerThread)
             workerThread = nil
         end
         GachaState.Phase = "IDLE"
@@ -3269,1473 +3263,548 @@ local BlindboxHub = (function()
 end)()
 
 -- ========================================================
--- AUTO TEMBAK JAM AJAIB (KOSAN LEVEL 10 & LEVEL 9)
--- Knit Remote: JamAjaibService.RF.Tembak
+-- AUTO MANCING (MancingService)
+-- Alur: Lempar (perfect) -> tunggu Sambar dari server -> Tarik
+-- Knit Remote: MancingService.RF.Lempar, RF.Tarik, RE.Sambar
 -- ========================================================
-local JamAjaibHub = (function()
-    local Config = {
-        TargetLv10      = true,   -- deteksi & tembak kosan level 10
-        TargetLv9       = true,   -- deteksi & tembak kosan level 9
-        OwnKosanOnly    = true,   -- deteksi hanya ke kost milik kita sendiri
-        AutoTP          = true,   -- otomatis teleport ke depan kosan sebelum tembak
-        AutoEquip       = true,   -- otomatis equip tool Jam Ajaib dari Backpack
-        WaitTenant      = true,   -- deteksi jika tidak ada penyewa dan tunggu sampai ada penyewa
-        Interval        = 1.0,    -- detik jeda antar siklus pengecekan
-        ShootDelay      = 0.35,   -- detik jeda antar tembakan ke kosan berbeda
-        TpSettleDelay   = 0.15,   -- detik jeda setelah teleport sebelum tembak
-        ThrowDelay      = 0.50,   -- detik jeda TEPAT sebelum lempar/tembak jam ajaib (setelah equip & TP)
-        CooldownPerRoom = 5.0,    -- detik jeda sebelum kosan yang sama ditembak lagi
-        SkipEmpty       = true,   -- lewati kosan yang dibalas server {ok=false, alasan="kosong"}
-        EmptyRetry      = 10.0,   -- detik sebelum kosan kosong dicoba ditembak lagi
-    }
+local MancingHub = (function()
+    local GuiService = game:GetService("GuiService")
+    local VIM = nil
+    pcall(function() VIM = game:GetService("VirtualInputManager") end)
 
-    -- ====================================================
-    -- BLOKIR NOTIF "Bukan Rumah" & "Belum Ada Penyewa" (notif gagal Jam Ajaib)
-    -- Handler notif asli dibungkus: notif lain tetap tampil normal.
-    -- ====================================================
-    do
-        local BLOCKED_TITLES = {
-            ["bukan rumah"] = true,
-            ["belum ada penyewa"] = true, -- "Jam Ajaib cuma bekerja di rumah yang sedang disewa."
-        }
-        local function isBlockedTitle(title)
-            if type(title) ~= "string" then return false end
-            return BLOCKED_TITLES[string.lower((title:gsub("^%s+", ""):gsub("%s+$", "")))] == true
-        end
-        local okEv, NotifyEvent = pcall(function()
-            return ReplicatedStorage.NKSystem.Packages.Knit.Services.MoneyService.RE.Notify
-        end)
-        if okEv and NotifyEvent and typeof(getconnections) == "function" then
-            local okC, conns = pcall(getconnections, NotifyEvent.OnClientEvent)
-            if okC and type(conns) == "table" then
-                for _, c in ipairs(conns) do
-                    local fn = c.Function
-                    if type(fn) == "function" then
-                        pcall(function() c:Disable() end)
-                        NotifyEvent.OnClientEvent:Connect(function(title, ...)
-                            if isBlockedTitle(title) then return end
-                            return fn(title, ...)
-                        end)
-                    end
-                end
-            end
-        else
-            warn("[Jam Ajaib] Executor tidak mendukung getconnections, blokir notif tidak aktif")
-        end
-    end
+    local Config = {
+        -- Vector otomatis: titik lempar = posisi karakter + jarak ke depan (dicari otomatis)
+        AutoVector   = true,
+        PerfectValue = 0.94086170000082348, -- nilai perfect (argumen ke-2 Lempar)
+        ThrowForward = 12,                  -- jarak ke depan di mode manual (AutoVector = false)
+
+        -- Dipakai hanya kalau AutoVector = false
+        LEMPAR_ARGS = {
+            Vector3.new(-617.4561767578125, 9.6000003814697266, 447.26019287109375),
+            0.94086170000082348,
+        },
+        TARIK_ARGS  = { true, 9 },
+
+        PullMode      = "hybrid", -- "tap" = ketuk minigame | "remote" = panggil Tarik | "hybrid" = ketuk lalu Tarik
+        Debug         = false,    -- cetak info ke console (F9)
+        TapsPerSec    = 30,       -- kecepatan ketukan per detik
+        TapMaxTime    = 4,        -- batas waktu mengetuk di mode KETUK (detik)
+        HybridTapTime = 1.8,      -- mode HYBRID: ketuk selama ini, lalu kirim Tarik
+        FindTimeout   = 0.8,      -- batas tunggu minigame muncul (detik)
+
+        MinThrowGap = 0.6,  -- jarak minimal antar lemparan (detik)
+        MaxReject   = 8,    -- berhenti otomatis kalau ditolak berturut-turut sebanyak ini
+        BackoffMax  = 5,    -- batas jeda tunggu setelah ditolak (detik)
+
+        PullDelay   = 0,    -- jeda setelah Sambar sebelum Tarik (detik)
+        LoopDelay   = 0.25, -- jeda antar siklus mancing (detik)
+        BiteTimeout = 30,   -- batas tunggu Sambar sebelum lempar ulang (detik)
+    }
 
     local State = {
-        Running       = false,
-        ShotCount     = 0,
-        SuccessCount  = 0,
-        DetectedLv10  = 0,
-        DetectedLv9   = 0,
-        WaitingTenant = false,
-        LastTarget    = "-",
-        LastResult    = "Idle",
-        RecentShots   = {},      -- [kosanId / model] = os.clock()
-        EmptyUntil    = {},      -- [kosanId / model] = os.clock() batas dilewati (kosan kosong)
-        SkipCount     = 0,       -- jumlah kosan kosong yang dilewati
+        Running    = false,
+        Status     = "⏹ Idle",
+        Catch      = 0,
+        StartTime  = 0,
+        VectorInfo = "📍 Vector otomatis (posisi karakter)",
+        VectorOk   = true,
     }
 
-    local cb = { update = function() end }
-    local jamRF = nil
-    local workerThread = nil
+    local cb = {}
+    local function update()
+        if cb.mancing then pcall(cb.mancing) end
+    end
+    local function setStatus(t)
+        State.Status = t
+        update()
+    end
+    local function setVectorInfo(ok, t)
+        State.VectorOk = ok
+        State.VectorInfo = t
+        update()
+    end
 
-    local function getJamRemote()
-        if jamRF and jamRF.Parent then return jamRF end
-        pcall(function()
-            jamRF = ReplicatedStorage
+    local function log(...)
+        if not Config.Debug then return end
+        local parts = {}
+        local packed = table.pack(...)
+        for i = 1, packed.n do parts[#parts + 1] = tostring(packed[i]) end
+        print("[AutoMancing] " .. table.concat(parts, " "))
+    end
+
+    -- ----------------------------------------------------
+    -- REMOTE (dicari saat start, tidak memblokir load script)
+    -- ----------------------------------------------------
+    local Lempar, Tarik, Sambar = nil, nil, nil
+    local function resolveRemotes()
+        if Lempar and Tarik and Sambar and Lempar.Parent and Tarik.Parent and Sambar.Parent then
+            return true
+        end
+        local ok = pcall(function()
+            local svc = ReplicatedStorage
                 :WaitForChild("NKSystem", 5)
                 :WaitForChild("Packages", 5)
                 :WaitForChild("Knit", 5)
                 :WaitForChild("Services", 5)
-                :WaitForChild("JamAjaibService", 5)
-                :WaitForChild("RF", 5)
-                :WaitForChild("Tembak", 5)
+                :WaitForChild("MancingService", 5)
+            local rf = svc:WaitForChild("RF", 5)
+            local re = svc:WaitForChild("RE", 5)
+            Lempar = rf:WaitForChild("Lempar", 5)
+            Tarik  = rf:WaitForChild("Tarik", 5)
+            Sambar = re:WaitForChild("Sambar", 5)
         end)
-        return jamRF
+        return ok and Lempar ~= nil and Tarik ~= nil and Sambar ~= nil
     end
 
-    -- Auto equip tool Jam Ajaib dari Backpack jika ada
-    local function equipJamAjaib()
-        if not Config.AutoEquip then return end
+    local waitingBite = false
+    local biteReceived = false
+    local sambarConn = nil
+    local workerThread = nil
+
+    local function connectSambar()
+        if sambarConn then return end
+        sambarConn = Sambar.OnClientEvent:Connect(function(...)
+            log("Sambar diterima | menunggu =", waitingBite)
+            if waitingBite then biteReceived = true end
+        end)
+    end
+    local function disconnectSambar()
+        if sambarConn then
+            pcall(function() sambarConn:Disconnect() end)
+            sambarConn = nil
+        end
+    end
+
+    -- server membalas dengan kunci "alasan" (bahasa Indonesia)
+    local function reasonOf(r)
+        return r.alasan or r.msg or r.message or r.reason or r.error
+    end
+
+    -- ----------------------------------------------------
+    -- VECTOR OTOMATIS: cari jarak lempar ke depan yang diterima server
+    -- ----------------------------------------------------
+    local SCAN = { 12, 20, 28, 6, 16, 24, 32, 3 }
+    local scanIdx = 1
+    local learnedForward = nil
+    local lastForward = 0
+
+    local function resetScan()
+        scanIdx = 1
+        learnedForward = nil
+    end
+
+    local function currentForward()
+        if not Config.AutoVector then return Config.ThrowForward end
+        return learnedForward or SCAN[scanIdx] or Config.ThrowForward
+    end
+
+    -- titik lempar = posisi karakter + `forward` stud ke arah hadap, ditempelkan ke air/tanah
+    local function getTargetPosition(forward)
         local char = LocalPlayer.Character
-        if not char then return end
-
-        for _, item in ipairs(char:GetChildren()) do
-            if item:IsA("Tool") and string.find(string.lower(item.Name), "jam", 1, true) then
-                return item
-            end
-        end
-
-        local bp = LocalPlayer:FindFirstChildOfClass("Backpack")
-        if bp then
-            for _, item in ipairs(bp:GetChildren()) do
-                if item:IsA("Tool") and string.find(string.lower(item.Name), "jam", 1, true) then
-                    local hum = char:FindFirstChildOfClass("Humanoid")
-                    if hum then
-                        pcall(function() hum:EquipTool(item) end)
-                        task.wait(0.1)
-                    end
-                    return item
-                end
-            end
-        end
-        return nil
+        local root = char and char:FindFirstChild("HumanoidRootPart")
+        if not root then return nil end
+        local look = root.CFrame.LookVector
+        look = Vector3.new(look.X, 0, look.Z)
+        if look.Magnitude < 0.01 then look = Vector3.new(0, 0, -1) end
+        local flat = root.Position + look.Unit * forward
+        local params = RaycastParams.new()
+        params.FilterDescendantsInstances = { char }
+        params.FilterType = Enum.RaycastFilterType.Exclude
+        params.IgnoreWater = false
+        local hit = Workspace:Raycast(flat + Vector3.new(0, 30, 0), Vector3.new(0, -80, 0), params)
+        local target = hit and hit.Position or flat
+        return target, root.Position
     end
 
-    -- Deteksi apakah kosan memiliki penyewa (kamar terisi vs kosong)
-    local function hasTenant(obj)
-        if not obj then return false end
-
-        -- 1. Cek Attributes pada model kosan
-        local okAttr, attrs = pcall(function() return obj:GetAttributes() end)
-        if okAttr and attrs then
-            for k, v in pairs(attrs) do
-                local lk = string.lower(tostring(k))
-                if string.find(lk, "penyewa", 1, true) or string.find(lk, "tenant", 1, true) or string.find(lk, "occup", 1, true) or string.find(lk, "terisi", 1, true) then
-                    if type(v) == "boolean" then
-                        return v
-                    elseif type(v) == "number" then
-                        return v > 0
-                    elseif type(v) == "string" then
-                        local lv = string.lower(v)
-                        if lv == "kosong" or lv == "empty" or lv == "" or lv == "none" or lv == "false" or lv == "0" then
-                            return false
-                        else
-                            return true
-                        end
-                    end
-                end
-            end
+    local function getLemparArgs()
+        if Config.AutoVector then
+            local fwd = currentForward()
+            local pos, me = getTargetPosition(fwd)
+            if not pos then return nil end
+            lastForward = fwd
+            setVectorInfo(true, ("📍 Lempar %d stud ke depan %s"):format(fwd,
+                learnedForward and "✔" or ("(cari " .. scanIdx .. "/" .. #SCAN .. ")")))
+            log("Posisi saya:", me, "| target:", pos, "| jarak:", (pos - me).Magnitude)
+            return table.pack(pos, Config.PerfectValue)
         end
+        return Config.LEMPAR_ARGS
+    end
 
-        -- 2. Cek ValueBase di dalam model kosan
-        for _, child in ipairs(obj:GetChildren()) do
-            if child:IsA("ValueBase") then
-                local lc = string.lower(child.Name)
-                if string.find(lc, "penyewa", 1, true) or string.find(lc, "tenant", 1, true) or string.find(lc, "terisi", 1, true) then
-                    local val = child.Value
-                    if type(val) == "boolean" then return val end
-                    if type(val) == "number" then return val > 0 end
-                    if type(val) == "string" then
-                        local lv = string.lower(val)
-                        if lv == "kosong" or lv == "empty" or lv == "" or lv == "none" then return false end
-                        return true
-                    end
-                end
-            end
+    -- ----------------------------------------------------
+    -- KETUK OTOMATIS (minigame "KLIK CEPAT!")
+    -- ----------------------------------------------------
+    local function isVisible(obj)
+        local cur = obj
+        while cur and cur ~= game do
+            if cur:IsA("GuiObject") and not cur.Visible then return false end
+            if cur:IsA("ScreenGui") and not cur.Enabled then return false end
+            cur = cur.Parent
         end
-
-        -- 3. Cek TextLabel di dalam model kosan (pintu / papan kamar)
-        local sawEmpty = false
-        local sawOccupied = false
-        for _, desc in ipairs(obj:GetDescendants()) do
-            if desc:IsA("TextLabel") or desc:IsA("TextButton") then
-                local txt = string.lower(desc.Text or "")
-                if txt ~= "" then
-                    if string.find(txt, "kosong", 1, true) or string.find(txt, "belum ada penyewa", 1, true) or string.find(txt, "tidak ada penyewa", 1, true) or string.find(txt, "vacant", 1, true) then
-                        sawEmpty = true
-                    end
-                    if string.find(txt, "terisi", 1, true) or string.find(txt, "occupied", 1, true) or string.match(txt, "%d+:%d+") or string.find(txt, "sewa", 1, true) then
-                        sawOccupied = true
-                    end
-                end
-            end
-        end
-
-        if sawEmpty and not sawOccupied then
-            return false
-        end
-        if sawOccupied then
-            return true
-        end
-
-        -- 4. Pengecekan jumlah penyewa global pemain via readTenantCount()
-        if typeof(readTenantCount) == "function" then
-            local gCount = readTenantCount()
-            if gCount ~= nil then
-                return gCount > 0
-            end
-        end
-
         return true
     end
 
-    -- Deteksi level kosan dari Attributes, Children Values, TextLabels, atau Nama
-    local function detectLevel(obj)
-        if not obj then return nil end
-
-        -- 1. Cek Attributes
-        local okAttr, attrs = pcall(function() return obj:GetAttributes() end)
-        if okAttr and attrs then
-            for k, v in pairs(attrs) do
-                local lk = string.lower(tostring(k))
-                if string.find(lk, "level", 1, true) or lk == "lv" or lk == "lvl" or string.find(lk, "tingkat", 1, true) then
-                    local num = tonumber(v) or tonumber(string.match(tostring(v), "%d+"))
-                    if num then return num end
-                end
+    local miniCache = nil
+    local function findMinigame()
+        if miniCache and miniCache.Parent then
+            if isVisible(miniCache) then return miniCache end
+        end
+        local pg = LocalPlayer:FindFirstChild("PlayerGui")
+        if not pg then return nil end
+        for _, d in ipairs(pg:GetDescendants()) do
+            if (d:IsA("TextLabel") or d:IsA("TextButton"))
+                and string.find(string.upper(d.Text), "KLIK CEPAT", 1, true) and isVisible(d) then
+                miniCache = d
+                return d
             end
-        end
-
-        -- 2. Cek ValueBase
-        for _, child in ipairs(obj:GetChildren()) do
-            if child:IsA("ValueBase") then
-                local lc = string.lower(child.Name)
-                if string.find(lc, "level", 1, true) or lc == "lv" or lc == "lvl" then
-                    local num = tonumber(child.Value) or tonumber(string.match(tostring(child.Value), "%d+"))
-                    if num then return num end
-                end
-            end
-        end
-
-        -- 3. Cek TextLabel di BillboardGui / SurfaceGui
-        for _, desc in ipairs(obj:GetDescendants()) do
-            if desc:IsA("TextLabel") or desc:IsA("TextButton") then
-                local txt = string.lower(desc.Text or "")
-                if string.find(txt, "level", 1, true) or string.find(txt, "lv", 1, true) then
-                    local num = string.match(txt, "level%s*(%d+)")
-                        or string.match(txt, "lv%s*%.?%s*(%d+)")
-                        or string.match(txt, "lvl%s*(%d+)")
-                    if num then return tonumber(num) end
-                end
-            end
-        end
-
-        -- 4. Cek Nama Model
-        local lname = string.lower(obj.Name)
-        local num = string.match(lname, "level%s*(_?%d+)") or string.match(lname, "lv%s*(_?%d+)")
-        if num then
-            num = string.gsub(num, "_", "")
-            return tonumber(num)
-        end
-
-        return nil
-    end
-
-    -- Ekstraksi KosanID (mis. "8833771934_19" atau ID numerik)
-    local function extractKosanId(obj)
-        if not obj then return "Unknown" end
-        local okAttr, attrs = pcall(function() return obj:GetAttributes() end)
-        if okAttr and attrs then
-            local id = attrs.KosanID or attrs.kosanId or attrs.Id or attrs.ID or attrs.RoomId or attrs.RoomNumber
-            if id then return tostring(id) end
-        end
-
-        if string.find(obj.Name, "^%d+_%d+$") then
-            return obj.Name
-        end
-
-        return obj.Name
-    end
-
-    -- Dapatkan posisi Vector3 dari kosan
-    local function getKosanPos(obj)
-        if obj:IsA("Model") then
-            local ok, cf = pcall(function() return obj:GetPivot() end)
-            if ok and cf then return cf.Position end
-        elseif obj:IsA("BasePart") then
-            return obj.Position
         end
         return nil
     end
 
-    -- Pindai kosan target (Level 10 dan Level 9), dengan filter kepemilikan sendiri
-    local function scanKosan()
+    local function screenGuiOf(obj)
+        local cur = obj
+        while cur do
+            if cur:IsA("ScreenGui") then return cur end
+            cur = cur.Parent
+        end
+    end
+
+    -- titik tengah objek GUI dalam koordinat layar (memperhitungkan GuiInset)
+    local function centerOf(obj)
+        local pos = obj.AbsolutePosition + obj.AbsoluteSize / 2
+        local sg = screenGuiOf(obj)
+        if not (sg and sg.IgnoreGuiInset) then
+            pos = pos + GuiService:GetGuiInset()
+        end
+        return pos
+    end
+
+    local function tapAt(x, y)
+        local ok = false
+        if VIM then
+            ok = pcall(function()
+                VIM:SendMouseButtonEvent(x, y, 0, true, game, 0)
+                VIM:SendMouseButtonEvent(x, y, 0, false, game, 0)
+            end)
+        end
+        if not ok and mouse1click then pcall(mouse1click) end
+    end
+
+    -- tombol (GuiButton) di sekitar teks "KLIK CEPAT"
+    local function findClickTargets(lbl)
         local targets = {}
-        local seen = {}
-        local count10, count9 = 0, 0
-        local tokens = (typeof(ownerTokens) == "function") and ownerTokens() or nil
-
-        local function evaluate(obj)
-            if not obj or seen[obj] then return end
-            if not (obj:IsA("Model") or obj:IsA("Folder") or obj:IsA("BasePart")) then return end
-
-            -- Filter: Hanya kosan milik kita sendiri bila OwnKosanOnly aktif
-            if Config.OwnKosanOnly and tokens and typeof(isOwnedByMe) == "function" then
-                if not isOwnedByMe(obj, tokens) then
-                    return
-                end
+        if lbl:IsA("GuiButton") then targets[#targets + 1] = lbl end
+        local cur = lbl
+        for _ = 1, 4 do
+            cur = cur.Parent
+            if not cur or cur:IsA("ScreenGui") then break end
+            for _, d in ipairs(cur:GetDescendants()) do
+                if d:IsA("GuiButton") and isVisible(d) then targets[#targets + 1] = d end
             end
-
-            local lvl = detectLevel(obj)
-            if lvl then
-                local want = false
-                if lvl == 10 and Config.TargetLv10 then want = true count10 += 1 end
-                if lvl == 9 and Config.TargetLv9 then want = true count9 += 1 end
-
-                if want then
-                    seen[obj] = true
-                    local id = extractKosanId(obj)
-                    local pos = getKosanPos(obj)
-                    table.insert(targets, {
-                        Model = obj,
-                        Level = lvl,
-                        Id = id,
-                        Position = pos,
-                    })
-                end
-            end
+            if #targets > 0 then break end
         end
-
-        -- 1. Cari di direct children / named folders
-        for _, child in ipairs(Workspace:GetChildren()) do
-            local lname = string.lower(child.Name)
-            if string.find(lname, "kosan", 1, true) or string.find(lname, "kamar", 1, true) or string.find(lname, "room", 1, true) or string.find(lname, "plot", 1, true) then
-                for _, sub in ipairs(child:GetChildren()) do
-                    evaluate(sub)
-                end
-                evaluate(child)
-            else
-                evaluate(child)
-            end
-        end
-
-        -- 2. Fallback scan Model di Workspace
-        if #targets == 0 then
-            for _, obj in ipairs(Workspace:GetDescendants()) do
-                if obj:IsA("Model") then
-                    local lname = string.lower(obj.Name)
-                    if string.find(lname, "kosan", 1, true) or string.find(lname, "kamar", 1, true) or string.find(lname, "room", 1, true) then
-                        evaluate(obj)
-                    end
-                end
-            end
-        end
-
-        State.DetectedLv10 = count10
-        State.DetectedLv9 = count9
         return targets
     end
 
-    -- Balasan server untuk kosan tanpa penyewa: { ok = false, alasan = "kosong" }
-    local function isEmptyResult(r)
-        return type(r) == "table" and r.ok == false
-            and string.lower(tostring(r.alasan or "")) == "kosong"
-    end
-
-    -- Coba format payload lain hanya bila gagal BUKAN karena kosan kosong
-    local function needRetry(ok, r)
-        if not ok then return true end
-        if type(r) == "table" and r.ok == false and not isEmptyResult(r) then return true end
-        return false
-    end
-
-    -- Eksekusi tembak ke 1 kosan target
-    local function shootTarget(target)
-        local rf = getJamRemote()
-        if not rf then
-            warn("[Jam Ajaib] Remote JamAjaibService.RF.Tembak tidak ditemukan!")
-            State.LastResult = "Remote tidak ditemukan"
-            cb.update()
-            return false
+    local function pressTargets(targets)
+        if not firesignal then return end
+        for _, b in ipairs(targets) do
+            pcall(firesignal, b.MouseButton1Down)
+            pcall(firesignal, b.MouseButton1Up)
+            pcall(firesignal, b.MouseButton1Click)
+            pcall(firesignal, b.Activated)
         end
-
-        -- Auto Equip tool
-        equipJamAjaib()
-
-        -- Auto Teleport jika diaktifkan
-        if Config.AutoTP and target.Position then
-            safeTeleport(target.Position)
-            local tpDelay = (typeof(AntiDetect) ~= "nil" and AntiDetect.cfg.Enabled)
-                and AntiDetect.jitterDelay(Config.TpSettleDelay)
-                or Config.TpSettleDelay
-            task.wait(tpDelay)
-        end
-
-        -- Delay lempar: tunggu sebentar tepat sebelum jam ajaib dilempar
-        if Config.ThrowDelay and Config.ThrowDelay > 0 then
-            State.LastResult = string.format("Menunggu delay lempar (%.2fs)...", Config.ThrowDelay)
-            cb.update()
-            local throwWait = (typeof(AntiDetect) ~= "nil" and AntiDetect.cfg.Enabled)
-                and AntiDetect.jitterDelay(Config.ThrowDelay)
-                or Config.ThrowDelay
-            task.wait(throwWait)
-            if not isScriptRunning then return false end
-        end
-
-        -- Menyiapkan payload multi-format
-        local payloadTable = {
-            KosanID = target.Id,
-            Target = target.Model,
-            Model = target.Model,
-            Id = target.Id,
-            Level = target.Level,
-        }
-        payloadTable[1] = target.Id
-        payloadTable[2] = target.Model
-
-        local ok, result = false, nil
-
-        if typeof(AntiDetect) ~= "nil" and AntiDetect.cfg.Enabled then
-            ok, result = AntiDetect.safeInvoke(rf, target.Id or target.Model)
-            if needRetry(ok, result) then
-                ok, result = AntiDetect.safeInvoke(rf, payloadTable)
-            end
-            if needRetry(ok, result) then
-                ok, result = AntiDetect.safeInvoke(rf, { target.Id })
-            end
-            if needRetry(ok, result) then
-                ok, result = AntiDetect.safeInvoke(rf, target.Model)
-            end
-        else
-            ok, result = pcall(function() return rf:InvokeServer(target.Id or target.Model) end)
-            if needRetry(ok, result) then
-                ok, result = pcall(function() return rf:InvokeServer(payloadTable) end)
-            end
-            if needRetry(ok, result) then
-                ok, result = pcall(function() return rf:InvokeServer({ target.Id }) end)
-            end
-            if needRetry(ok, result) then
-                ok, result = pcall(function() return rf:InvokeServer(target.Model) end)
-            end
-        end
-
-        -- Kosan kosong: tandai & lewati sementara (tidak dihitung sebagai tembakan)
-        if Config.SkipEmpty and isEmptyResult(result) then
-            State.EmptyUntil[target.Id or target.Model] = os.clock() + Config.EmptyRetry
-            State.SkipCount += 1
-            State.LastTarget = string.format("%s (Lv %d)", tostring(target.Id), target.Level)
-            State.LastResult = "Kosong - dilewati: " .. tostring(target.Id)
-            print(string.format("[Jam Ajaib] Kosan %s kosong, dilewati", tostring(target.Id)))
-            cb.update()
-            return false
-        end
-
-        State.ShotCount += 1
-        State.LastTarget = string.format("%s (Lv %d)", tostring(target.Id), target.Level)
-        State.RecentShots[target.Id or target.Model] = os.clock()
-
-        local isSuccess = ok and result ~= false and not (type(result) == "table" and result.ok == false)
-        if isSuccess then
-            State.SuccessCount += 1
-            State.LastResult = "OK - Berhasil tembak!"
-            print(string.format("[Jam Ajaib] SUKSES Tembak Kosan: %s (Lv %d)", tostring(target.Id), target.Level))
-        else
-            State.LastResult = "Ditolak / Gagal: " .. tostring(result)
-            warn(string.format("[Jam Ajaib] Gagal tembak kosan %s: %s", tostring(target.Id), tostring(result)))
-        end
-
-        cb.update()
-        return isSuccess
     end
 
-    local function startWorker()
-        if workerThread then return end
-        workerThread = task.spawn(function()
-            while State.Running and isScriptRunning do
-                local targets = scanKosan()
-                cb.update()
-
-                -- Cek jumlah penyewa global jika fitur WaitTenant aktif
-                if Config.WaitTenant and typeof(readTenantCount) == "function" then
-                    local gCount = readTenantCount()
-                    if gCount ~= nil and gCount <= 0 then
-                        State.WaitingTenant = true
-                        State.LastResult = "Menunggu penyewa... (0 Penyewa)"
-                        cb.update()
-                        local waitTime = (typeof(AntiDetect) ~= "nil" and AntiDetect.cfg.Enabled)
-                            and AntiDetect.jitterDelay(Config.Interval or 1.5)
-                            or (Config.Interval or 1.5)
-                        task.wait(waitTime)
-                    end
-                end
-
-                local now = os.clock()
-                local activeTargetCount = 0
-
-                for _, t in ipairs(targets) do
-                    if not State.Running or not isScriptRunning then break end
-
-                    -- Cek apakah kosan memiliki penyewa jika WaitTenant aktif
-                    local allowShoot = true
-                    if Config.WaitTenant then
-                        allowShoot = hasTenant(t.Model)
-                    end
-
-                    local key = t.Id or t.Model
-                    if allowShoot and Config.SkipEmpty then
-                        local emptyUntil = State.EmptyUntil[key]
-                        if emptyUntil and os.clock() < emptyUntil then
-                            allowShoot = false -- server bilang kosong, lewati dulu
-                        end
-                    end
-
-                    if allowShoot then
-                        activeTargetCount += 1
-                        State.WaitingTenant = false
-                        local lastShot = State.RecentShots[key]
-                        if not lastShot or (now - lastShot >= Config.CooldownPerRoom) then
-                            -- Tembak jam ajaib ke kosan ini. shootTarget() bersifat SEKUENSIAL:
-                            -- equip -> (opsional) TP -> delay lempar -> InvokeServer (menunggu
-                            -- balasan server) baru fungsi ini lanjut, jadi kosan berikutnya
-                            -- pasti menunggu kosan sebelumnya selesai ditembak lebih dulu.
-                            shootTarget(t)
-
-                            -- Jeda tambahan SETELAH jam ajaib 1 selesai ditembak, sebelum
-                            -- lanjut menembak jam ajaib berikutnya.
-                            local delayTime = (typeof(AntiDetect) ~= "nil" and AntiDetect.cfg.Enabled)
-                                and AntiDetect.jitterDelay(Config.ShootDelay)
-                                or Config.ShootDelay
-                            if delayTime and delayTime > 0 then
-                                State.LastResult = string.format("Jeda %.2fs sebelum kosan berikutnya...", delayTime)
-                                cb.update()
-                                task.wait(delayTime)
-                                if not State.Running or not isScriptRunning then break end
-                            end
-                        end
-                    end
-                end
-
-                if Config.WaitTenant and activeTargetCount == 0 and #targets > 0 then
-                    State.WaitingTenant = true
-                    State.LastResult = "Semua kamar kosong. Menunggu penyewa..."
-                    cb.update()
-                end
-
-                local waitTime = (typeof(AntiDetect) ~= "nil" and AntiDetect.cfg.Enabled)
-                    and AntiDetect.jitterDelay(Config.Interval)
-                    or Config.Interval
-                task.wait(waitTime)
-            end
-            workerThread = nil
-        end)
-    end
-
-    local function stopWorker()
-        State.Running = false
-        State.WaitingTenant = false
-        if workerThread then
-            task.cancel(workerThread)
-            workerThread = nil
-        end
-        State.LastResult = "Stopped"
-        cb.update()
-    end
-
-    return {
-        Config = Config,
-        State = State,
-        cb = cb,
-        hasTenant = hasTenant,
-        scanKosan = scanKosan,
-        shootTarget = shootTarget,
-        startWorker = startWorker,
-        stopWorker = stopWorker,
-        stopAll = stopWorker,
-    }
-end)()
-
-
--- ========================================================
--- AUTO TP KADO JATUH SANTA (KadoSantaService)
--- Deteksi event KadoJatuh (Kado_1 .. Kado_100) & KadoDiambil
--- ========================================================
-local KadoSantaHub = (function()
-    local Config = {
-        FallbackScan   = true,  -- scan Workspace untuk objek bernama Kado_1 .. Kado_100
-        AutoPrompt     = true,  -- otomatis trigger ProximityPrompt / TouchInterest di kado
-        TpSettleDelay  = 0.12,  -- jeda singkat setelah TP ke kado (detik)
-        LoopInterval   = 0.25,  -- jeda antar pengecekan kado (detik)
-        MaxKado        = 100,   -- nomor kado tertinggi yang dideteksi (Kado_1 .. Kado_100)
-        DefaultNames   = {},    -- diisi otomatis dari MaxKado (di bawah)
-        WaitLanding    = true,  -- tunggu kado selesai jatuh dulu sebelum TP & ambil
-        LandEpsilon    = 0.05,  -- selisih posisi (stud) antar cek yang dianggap "diam"
-        LandStableTime = 0.35,  -- kado harus diam selama ini (detik) baru dianggap mendarat
-        LandTimeout    = 10,    -- batas tunggu mendarat (detik); lewat ini tetap diambil
-        LandPollInterval = 0.1, -- jeda cek saat masih menunggu kado jatuh (detik)
-        QueueGrace     = 12,    -- batas tunggu kado muncul di Workspace setelah event (detik)
-        RetryCooldown  = 0.6,   -- jeda ambil ulang kado yang sama bila belum hilang (detik)
-        WatchWorkspace = true,  -- deteksi langsung kado baru yang muncul di Workspace
-        Debug          = true,  -- print argumen event & remote ke console (F9)
-        AutoReturn     = true,  -- balik otomatis ke posisi semula setelah selesai ambil kado
-        ReturnDelay    = 5.0,   -- jeda tanpa aktivitas kado sebelum balik (dipakai bila ReturnPerKado = false)
-        ReturnPerKado  = true,  -- true = tiap 1 kado diambil langsung balik ke posisi awal, lalu lanjut kado berikutnya
-        PickupWait     = 4.0,   -- batas tunggu kado terambil sebelum lanjut (detik)
-        WaitTakenBeforeBoard = true, -- tunggu kado terambil dulu, baru naik traktor / lanjut ke kado berikutnya
-        RequireTakenEvent = true,    -- deteksi "terambil" utamanya dari event KadoSantaService.RE.KadoDiambil
-        EventGrace     = 1.0,   -- bila objek kado sudah hilang tapi event belum datang, tunggu segini lama (detik)
-        BoardAfterTakenDelay = 5.0,  -- jeda setelah kado terambil sebelum naik traktor lagi (detik)
-        AutoTraktor    = true,  -- naik traktor dulu saat mengambil kado (traktor dipindah ke kado)
-        StayOnTraktor  = true,  -- tetap duduk di traktor selama & setelah ambil kado (tidak turun saat balik)
-        AutoSpawnTraktor = true, -- spawn traktor otomatis bila belum ada
-        BoardTries     = 5,     -- jumlah percobaan naik traktor
-        AntiPause      = true,  -- cegah "Gameplay Paused" (nonaktifkan pause streaming + preload area sebelum TP)
-        PreloadTimeout = 0.8,   -- batas tunggu area ter-stream sebelum TP (detik)
-        TakenIgnoreTime = 20,   -- kado yang sudah terambil diabaikan selama ini walau objeknya masih ada (detik)
-        BoardPerKado   = false, -- false = ambil kado tanpa traktor, naik traktor SETELAH semua kado terambil
-        AllTakenDelay  = 2.0,   -- jeda tanpa kado tersisa sebelum dianggap "semua terambil" lalu naik traktor (detik)
-        ExpectedCount  = 100,   -- total kado maksimal; bila sudah segini kado terambil & tidak ada sisa, langsung naik traktor
-        MaxTries       = 2,     -- maks siklus loop untuk 1 kado; lewat ini kado dilewati agar tidak memblokir naik traktor
-        ExactTP        = true,  -- TP persis di posisi kado (tanpa jitter anti-detect & tanpa offset tinggi)
-        TpOffset       = Vector3.new(0, 0, 0), -- offset tambahan dari posisi kado bila perlu (X, Y, Z)
-        LoopUntilTaken = true,  -- ulang TP + ambil terus sampai kado benar-benar terambil
-        LoopRetryInterval = 0.6, -- jeda antar pengulangan TP + ambil (detik)
-        LoopMaxTime    = 20,    -- batas aman loop untuk 1 kado (detik)
-        BoardForceAfter = 12,   -- naik traktor paksa bila sudah segini lama (detik) sejak kado terakhir terambil
-        RescanInterval = 3,     -- scan ulang Workspace untuk mendeteksi semua kado yang spawn (detik)
-        DefaultNameGrace = 4,   -- batas tunggu nama kado default (bila event tanpa nama) muncul di Workspace (detik)
-        BoardBackoff   = 0.3,   -- jeda tambahan antar percobaan naik (detik x nomor percobaan)
-    }
-
-    local State = {
-        Running       = false,
-        ActiveQueue   = {},    -- [namaKado] = true (kado yang sedang jatuh)
-        QueuedAt      = {},    -- [namaKado] = os.clock() saat masuk antrean
-        DetectedCount = 0,
-        TakenCount    = 0,
-        LastKado      = "-",
-        LastTakenAt   = 0,     -- waktu kado terakhir terambil (event / konfirmasi)
-        BoardedAt     = 0,     -- nilai TakenCount saat terakhir naik traktor (awal gelombang)
-        ForceScan     = false, -- true = scan Workspace sekarang juga (dipicu event tanpa nama)
-        WaveTaken     = 0,     -- jumlah kado yang sudah terambil di gelombang ini
-        Pending       = nil,   -- { obj, before } kado terakhir yang belum terkonfirmasi terambil
-        ReturnTraktorCF = nil, -- posisi traktor sebelum dipakai ambil kado
-        WasSeated     = false, -- apakah karakter sudah duduk di traktor sebelum mulai
-        ReturnCFrame  = nil,   -- posisi sebelum TP pertama ke kado (tujuan auto balik)
-        LastHintPos   = nil,   -- posisi dari argumen event (bila ada) untuk memancing streaming
-        LastStatus    = "Idle. Menunggu kado jatuh dari Santa...",
-    }
-
-    for i = 1, Config.MaxKado do Config.DefaultNames[i] = "Kado_" .. i end
-
-    local cb = { update = function() end }
-    local workerThread = nil
-    local kadoJatuhConn = nil
-    local kadoDiambilConn = nil
-    local debugConns = {}
-    local watchConn = nil
-    local landTrack = setmetatable({}, { __mode = "k" }) -- [obj] = { pos, stableSince, firstSeen, nextTry }
-    local takenObjs = setmetatable({}, { __mode = "k" }) -- [obj] = os.clock() saat terkonfirmasi terambil
-    local spawned   = setmetatable({}, { __mode = "k" }) -- [obj] = true, semua kado yang terdeteksi di Workspace
-
-    -- Kado yang sudah terambil tidak boleh di-TP lagi (objeknya kadang masih tersisa di Workspace)
-    local function isTaken(obj)
-        local t = takenObjs[obj]
-        return t ~= nil and (os.clock() - t) < Config.TakenIgnoreTime
-    end
-
-    local function dbg(msg)
-        if Config.Debug then print("[KadoSanta] " .. msg) end
-    end
-
-    -- ====================================================
-    -- ANTI GAMEPLAY PAUSE
-    -- "Gameplay Paused" muncul saat StreamingEnabled & karakter pindah jauh ke area yang
-    -- belum ter-load (mode PauseOutsideLoadedArea). Dua lapis pencegahan:
-    --  1. Set StreamingIntegrityMode = Disabled (pcall + sethiddenproperty bila perlu)
-    --  2. Preload area tujuan (RequestStreamAroundAsync) sebelum TP / pindah traktor
-    -- ====================================================
-    local function setWorkspaceProp(name, value)
-        local ok = pcall(function() Workspace[name] = value end)
-        if not ok and typeof(sethiddenproperty) == "function" then
-            ok = pcall(sethiddenproperty, Workspace, name, value)
-        end
-        return ok
-    end
-
-    local function applyAntiPause()
-        if not Config.AntiPause then return end
-        pcall(function()
-            setWorkspaceProp("StreamingIntegrityMode", Enum.StreamingIntegrityMode.Disabled)
-        end)
-        setWorkspaceProp("GameplayPaused", false)
-    end
-
-    local function preloadArea(pos)
-        if not Config.AntiPause or not pos then return end
-        local okS, streaming = pcall(function() return Workspace.StreamingEnabled end)
-        if not (okS and streaming) then return end
-        pcall(function()
-            LocalPlayer:RequestStreamAroundAsync(pos, Config.PreloadTimeout)
-        end)
-    end
-
-    local function isKadoName(name)
-        local n = string.lower(name):match("^kado[_%s%-]?(%d+)")
-        if not n then return false end
-        n = tonumber(n)
-        return n ~= nil and n >= 0 and n <= Config.MaxKado
-    end
-
-    local function inCharacter(obj)
-        local a = obj
-        while a and a ~= Workspace do
-            if a:IsA("Model") and Players:GetPlayerFromCharacter(a) then return true end
-            a = a.Parent
-        end
-        return false
-    end
-
-    local function getKadoFolder()
-        local f = nil
-        pcall(function()
-            f = ReplicatedStorage
-                :WaitForChild("NKSystem", 5)
-                :WaitForChild("Packages", 5)
-                :WaitForChild("Knit", 5)
-                :WaitForChild("Services", 5)
-                :WaitForChild("KadoSantaService", 5)
-                :WaitForChild("RE", 5)
-        end)
-        return f
-    end
-
-    local function getKadoRemote(name)
-        local folder = getKadoFolder()
-        return folder and folder:WaitForChild(name, 5) or nil
-    end
-
-    local function describe(v)
-        local t = typeof(v)
-        if t == "string" or t == "number" or t == "boolean" then return t .. ":" .. tostring(v) end
-        if t == "Instance" then return "Instance:" .. v:GetFullName() end
-        if t == "table" then return "table" end
-        return t .. ":" .. tostring(v)
-    end
-
-    -- Kumpulkan nama kado & posisi dari argumen event (rekursif)
-    local function collectGiftInfo(arg, names, posOut)
-        local t = typeof(arg)
-        if t == "string" then
-            if isKadoName(arg) then table.insert(names, arg) end
-        elseif t == "Instance" then
-            if isKadoName(arg.Name) then table.insert(names, arg.Name) end
-        elseif t == "Vector3" then
-            posOut.pos = arg
-        elseif t == "CFrame" then
-            posOut.pos = arg.Position
-        elseif t == "table" then
-            for k, v in pairs(arg) do
-                if type(k) == "string" and isKadoName(k) then table.insert(names, k) end
-                collectGiftInfo(v, names, posOut)
+    local function dumpGui()
+        local pg = LocalPlayer:FindFirstChild("PlayerGui")
+        if not pg then return end
+        print("[AutoMancing] Minigame tidak ketemu. Teks GUI yang terlihat:")
+        local n = 0
+        for _, d in ipairs(pg:GetDescendants()) do
+            if d:IsA("TextLabel") and d.Text ~= "" and isVisible(d) then
+                print("  ", d:GetFullName(), "=", d.Text)
+                n += 1
+                if n >= 25 then break end
             end
         end
     end
 
-    local function getObjPos(obj)
-        if obj:IsA("BasePart") then
-            return obj.Position
-        elseif obj:IsA("Model") then
-            local ok, cf = pcall(function() return obj:GetPivot() end)
-            if ok and cf then return cf.Position end
-            local part = obj.PrimaryPart or obj:FindFirstChildWhichIsA("BasePart", true)
-            if part then return part.Position end
-        end
-        return nil
-    end
-
-    local lastFullFind = 0
-    local function findKadoInWorkspace(targetName)
-        local lname = string.lower(targetName)
-        -- 1. cepat: cari di set kado yang sudah terdeteksi (maks 100 objek)
-        for obj in pairs(spawned) do
-            if obj.Parent and string.lower(obj.Name) == lname and not isTaken(obj) then
-                local pos = getObjPos(obj)
-                if pos then return obj, pos end
-            end
-        end
-        -- 2. scan penuh Workspace, dibatasi maksimal sekali per 1.5 detik (hindari lag)
-        local now = os.clock()
-        if now - lastFullFind < 1.5 then return nil, nil end
-        lastFullFind = now
-        for _, obj in ipairs(Workspace:GetDescendants()) do
-            if (obj:IsA("Model") or obj:IsA("BasePart")) and string.lower(obj.Name) == lname
-                and not inCharacter(obj) and not isTaken(obj) then
-                local pos = getObjPos(obj)
-                if pos then
-                    spawned[obj] = true
-                    return obj, pos
-                end
-            end
-        end
-        return nil, nil
-    end
-
-    -- Scan sekali: semua objek yang namanya mirip Kado_N (toleran Kado1 / kado_1 / Kado 1)
-    local function scanAllKado()
-        local list = {}
-        for _, obj in ipairs(Workspace:GetDescendants()) do
-            if (obj:IsA("Model") or obj:IsA("BasePart")) and isKadoName(obj.Name)
-                and not inCharacter(obj) and not isTaken(obj) then
-                -- lewati bagian dalam kado yang namanya juga Kado_N (ambil induk saja)
-                local parent = obj.Parent
-                if not (parent and parent:IsA("Model") and isKadoName(parent.Name)) then
-                    local pos = getObjPos(obj)
-                    if pos then table.insert(list, { obj = obj, pos = pos }) end
-                end
-            end
-        end
-        return list
-    end
-
-    local function resetLandTrack()
-        table.clear(landTrack)
-    end
-
-    -- Deteksi tunggu jatuh: dianggap mendarat bila posisi diam (< LandEpsilon) selama LandStableTime
-    local function hasLanded(obj, pos)
-        if not Config.WaitLanding then return true end
-        local now = os.clock()
-        local t = landTrack[obj]
-        if not t then
-            landTrack[obj] = { pos = pos, stableSince = now, firstSeen = now, nextTry = 0 }
-            return false
-        end
-        if (pos - t.pos).Magnitude > Config.LandEpsilon then
-            t.pos = pos
-            t.stableSince = now
-        end
-        if now - t.stableSince >= Config.LandStableTime then return true end
-        if now - t.firstSeen >= Config.LandTimeout then return true end
-        return false
-    end
-
-    local function interactKado(obj)
-        if not Config.AutoPrompt or not obj then return end
-        -- 1. Trigger ProximityPrompt jika ada
-        local prompt = obj:IsA("ProximityPrompt") and obj or obj:FindFirstChildWhichIsA("ProximityPrompt", true)
-        if prompt and prompt.Enabled then
-            pcall(function()
-                prompt.RequiresLineOfSight = false
-                prompt.MaxActivationDistance = 999999
-                prompt.HoldDuration = 0
-            end)
-            pcall(firePrompt, prompt)
-        end
-        -- 2. Trigger TouchInterest jika ada & executor mendukung firetouchinterest
-        if typeof(firetouchinterest) == "function" then
-            local char = LocalPlayer.Character
-            local hrp = char and char:FindFirstChild("HumanoidRootPart")
-            if hrp then
-                local part = obj:IsA("BasePart") and obj or obj:FindFirstChildWhichIsA("BasePart", true)
-                if part then
-                    pcall(function()
-                        firetouchinterest(hrp, part, 0)
-                        task.wait(0.05)
-                        firetouchinterest(hrp, part, 1)
-                    end)
-                end
-            end
-        end
-    end
-
-    local function enqueue(name, shortGrace)
-        State.ActiveQueue[name] = true
-        State.QueuedAt[name] = os.clock() - (shortGrace and (Config.QueueGrace - Config.DefaultNameGrace) or 0)
-    end
-
-    -- Daftarkan objek kado (top-level) ke set kado terdeteksi
-    local function registerSpawn(obj)
-        if not (obj:IsA("Model") or obj:IsA("BasePart")) then return end
-        if not isKadoName(obj.Name) or inCharacter(obj) then return end
-        local parent = obj.Parent
-        if parent and parent:IsA("Model") and isKadoName(parent.Name) then return end
-        if isTaken(obj) then return end
-        if not spawned[obj] then
-            spawned[obj] = true
-            State.DetectedCount += 1
-        end
-    end
-
-    local function connectEvents()
-        if not kadoJatuhConn then
-            local reJatuh = getKadoRemote("KadoJatuh")
-            if reJatuh then
-                kadoJatuhConn = reJatuh.OnClientEvent:Connect(function(...)
-                    local args = { ... }
-                    if Config.Debug then
-                        local d = {}
-                        for i, a in ipairs(args) do d[i] = describe(a) end
-                        dbg("KadoJatuh args: " .. (#d > 0 and table.concat(d, " | ") or "(kosong)"))
-                    end
-                    local names, posOut = {}, {}
-                    for _, arg in ipairs(args) do collectGiftInfo(arg, names, posOut) end
-                    if posOut.pos then State.LastHintPos = posOut.pos end
-                    resetLandTrack() -- mulai hitung ulang tunggu jatuh
-                    if #names == 0 then
-                        -- Event tanpa nama kado: jangan antre 100 nama, cukup paksa scan Workspace
-                        State.ForceScan = true
-                        State.LastStatus = "Kado jatuh terdeteksi, scan Workspace..."
-                    else
-                        for _, n in ipairs(names) do enqueue(n) end
-                        State.LastStatus = "Kado jatuh terdeteksi: " .. table.concat(names, ", ")
-                    end
-                    dbg(State.LastStatus)
-                    cb.update()
-                end)
-                dbg("Listener KadoJatuh terpasang")
-            end
-        end
-
-        if not kadoDiambilConn then
-            local reDiambil = getKadoRemote("KadoDiambil")
-            if reDiambil then
-                kadoDiambilConn = reDiambil.OnClientEvent:Connect(function(...)
-                    local names, posOut = {}, {}
-                    for _, arg in ipairs({ ... }) do collectGiftInfo(arg, names, posOut) end
-                    for _, n in ipairs(names) do
-                        State.ActiveQueue[n] = nil
-                        State.QueuedAt[n] = nil
-                    end
-                    State.TakenCount += 1
-                    State.LastTakenAt = os.clock()
-                    dbg("KadoDiambil diterima (#" .. tostring(State.TakenCount) .. ")")
-                    State.LastStatus = (#names > 0)
-                        and ("Kado diambil: " .. table.concat(names, ", "))
-                        or ("Kado diambil! (Total: " .. tostring(State.TakenCount) .. ")")
-                    cb.update()
-                end)
-                dbg("Listener KadoDiambil terpasang")
-            end
-        end
-
-        -- Diagnostik: dengarkan remote lain di folder RE & tampilkan daftar namanya
-        if Config.Debug and #debugConns == 0 then
-            local folder = getKadoFolder()
-            if folder then
-                local list = {}
-                for _, c in ipairs(folder:GetChildren()) do
-                    table.insert(list, c.Name .. "(" .. c.ClassName .. ")")
-                    if c:IsA("RemoteEvent") and c.Name ~= "KadoJatuh" and c.Name ~= "KadoDiambil" then
-                        table.insert(debugConns, c.OnClientEvent:Connect(function(...)
-                            local d = {}
-                            for i, a in ipairs({ ... }) do d[i] = describe(a) end
-                            dbg("Event " .. c.Name .. ": " .. table.concat(d, " | "))
-                        end))
-                    end
-                end
-                dbg("Isi KadoSantaService.RE: " .. table.concat(list, ", "))
-            else
-                warn("[KadoSanta] Folder KadoSantaService.RE tidak ditemukan di ReplicatedStorage")
-            end
-        end
-    end
-
-    -- Deteksi langsung via Workspace: tetap jalan walau remote tidak terdeteksi
-    local function startWatcher()
-        if watchConn or not Config.WatchWorkspace then return end
-        watchConn = Workspace.DescendantAdded:Connect(function(d)
-            if not State.Running then return end
-            if not (d:IsA("Model") or d:IsA("BasePart")) then return end
-            if not isKadoName(d.Name) or inCharacter(d) then return end
-            registerSpawn(d)
-            if not Config.FallbackScan then enqueue(d.Name) end
-            State.LastStatus = "Kado muncul di Workspace: " .. d.Name
-            dbg(State.LastStatus)
-            cb.update()
-        end)
-    end
-
-    local function stopWatcher()
-        if watchConn then watchConn:Disconnect() watchConn = nil end
-    end
-
-    local function getHRP()
-        local char = LocalPlayer.Character
-        return char and char:FindFirstChild("HumanoidRootPart")
-    end
-
-    local function getTraktor()
-        local ok, m = pcall(TernakHub.findDriveTraktor)
-        if ok and m and m.Parent then return m end
-        return nil
-    end
-
-    local function seatedOn(tractor)
-        if not tractor then return false end
-        local ok, r = pcall(TernakHub.isSeatedIn, tractor)
-        return ok and r == true
-    end
-
-    -- Paksa duduk: TP ke kursi, Sit, dan ubah state Humanoid ke Seated
-    local function forceSeat(tractor)
-        local char = LocalPlayer.Character
-        local hrp = char and char:FindFirstChild("HumanoidRootPart")
-        local hum = char and char:FindFirstChildOfClass("Humanoid")
-        if not hrp or not hum then return end
-        local seat = tractor:FindFirstChildWhichIsA("VehicleSeat", true) or tractor:FindFirstChildWhichIsA("Seat", true)
-        if not seat then return end
-        pcall(function() hrp.AssemblyLinearVelocity = Vector3.zero end)
-        pcall(function() hrp.CFrame = seat.CFrame * CFrame.new(0, 2, 0) end)
-        task.wait(0.1)
-        pcall(function() seat:Sit(hum) end)
-        pcall(function() hum:ChangeState(Enum.HumanoidStateType.Seated) end)
-        task.wait(0.2)
-    end
-
-    local function zeroVelocity(model)
-        local root = model.PrimaryPart or model:FindFirstChildWhichIsA("BasePart", true)
-        if root then
-            pcall(function()
-                root.AssemblyLinearVelocity = Vector3.zero
-                root.AssemblyAngularVelocity = Vector3.zero
-            end)
-        end
-    end
-
-    -- Simpan posisi asal sekali (sebelum TP pertama ke kado)
-    local function saveOrigin()
-        if not Config.AutoReturn or State.ReturnCFrame then return end
-        local hrp = getHRP()
-        if not hrp then return end
-        State.ReturnCFrame = hrp.CFrame
-        State.ReturnTraktorCF = nil
-        State.WasSeated = false
-        local tractor = Config.BoardPerKado and getTraktor() or nil
-        if tractor then
-            State.ReturnTraktorCF = tractor:GetPivot()
-            local okSeat, seated = pcall(TernakHub.isSeatedIn, tractor)
-            State.WasSeated = okSeat and seated == true
-        end
-    end
-
-    -- Naik traktor bila belum duduk. Return model traktor bila sudah duduk, selain itu nil
-    -- Urutan: (spawn bila belum ada) -> TP & duduk -> MulaiMengemudi (sama seperti Auto Mengemudi)
-    local function ensureOnTraktor()
-        if not Config.AutoTraktor then return nil end
-
-        local tractor = getTraktor()
-        if not tractor and Config.AutoSpawnTraktor then
-            State.LastStatus = "Spawn traktor..."
-            cb.update()
-            dbg("Traktor belum ada, spawn...")
-            pcall(TernakHub.spawnTraktor)
-            local w = 0
-            while not tractor and w < 5 do
-                task.wait(0.25)
-                w += 0.25
-                tractor = getTraktor()
-            end
-        end
-        if not tractor then
-            State.LastStatus = "Traktor tidak ditemukan, TP biasa ke kado..."
-            warn("[KadoSanta] Traktor tidak ditemukan di workspace.KendaraanTraktor (nyalakan Auto Spawn Traktor di tab Ternak)")
-            return nil
-        end
-
-        if seatedOn(tractor) then return tractor end
-        dbg("Tidak duduk di traktor, mencoba naik (" .. tractor.Name .. ")")
-
-        for i = 1, Config.BoardTries do
-            if not State.Running or not tractor.Parent then break end
-            State.LastStatus = "Naik traktor (" .. i .. "/" .. Config.BoardTries .. ")..."
-            cb.update()
-            dbg("Naik traktor percobaan " .. i)
-
-            if i > 1 then task.wait(Config.BoardBackoff * (i - 1)) end
-
-            pcall(TernakHub.boardTraktor, tractor)   -- TP ke traktor & duduk
-            if seatedOn(tractor) then dbg("Duduk (boardTraktor)") return tractor end
-
-            forceSeat(tractor)                       -- paksa duduk lewat Sit / state Seated
-            if seatedOn(tractor) then dbg("Duduk (forceSeat)") return tractor end
-
-            pcall(TernakHub.driveTraktor, tractor)   -- picu MulaiMengemudi
-            task.wait(0.4)
-            if seatedOn(tractor) then dbg("Duduk (MulaiMengemudi)") return tractor end
-
-            -- traktor bisa diganti instance baru oleh game
-            local fresh = getTraktor()
-            if fresh and fresh ~= tractor then tractor = fresh end
-        end
-
-        warn("[KadoSanta] Gagal naik traktor " .. tractor.Name .. ", lanjut TP biasa ke kado")
-        State.LastStatus = "Gagal naik traktor, TP biasa ke kado..."
-        return nil
-    end
-
-    -- Posisi paling akurat untuk kado: part pemilik ProximityPrompt, lalu part utama, lalu pivot
-    local function getTargetPos(obj, fallback)
-        local prompt = obj:IsA("ProximityPrompt") and obj or obj:FindFirstChildWhichIsA("ProximityPrompt", true)
-        if prompt then
-            local par = prompt.Parent
-            if par and par:IsA("BasePart") then return par.Position end
-            if par and par:IsA("Attachment") then return par.WorldPosition end
-        end
-        local part = obj:IsA("BasePart") and obj
-            or (obj:IsA("Model") and obj.PrimaryPart)
-            or obj:FindFirstChildWhichIsA("BasePart", true)
-        if part then return part.Position end
-        return getObjPos(obj) or fallback
-    end
-
-    -- TP persis ke posisi kado (tanpa jitter anti-detect dan tanpa offset +3 studs)
-    local function exactTeleport(pos)
-        local char = LocalPlayer.Character
-        local hrp = char and char:FindFirstChild("HumanoidRootPart")
-        local hum = char and char:FindFirstChildOfClass("Humanoid")
-        if not hrp then return end
-        if hum and hum.Sit then hum.Sit = false end
-        pcall(function()
-            hrp.AssemblyLinearVelocity = Vector3.zero
-            hrp.AssemblyAngularVelocity = Vector3.zero
-            hrp.CFrame = CFrame.new(pos + Config.TpOffset)
-        end)
-    end
-
-    -- Pindah ke posisi kado: kalau duduk di traktor, traktornya yang dipindah
-    local function moveToKado(pos, tractor)
-        if tractor and tractor.Parent then
-            local okSeat, seated = pcall(TernakHub.isSeatedIn, tractor)
-            if okSeat and seated then
-                tractor:PivotTo(CFrame.new(pos + Vector3.new(0, 2.5, 0)))
-                zeroVelocity(tractor)
-                return
-            end
-        end
-        if Config.ExactTP then exactTeleport(pos) else safeTeleport(pos) end
-    end
-
-    -- Balik ke posisi asal lalu hapus penanda
-    local function returnToOrigin()
-        local cf = State.ReturnCFrame
-        if not cf then return end
-        local tcf = State.ReturnTraktorCF
-        local wasSeated = State.WasSeated
-        State.ReturnCFrame = nil
-        State.ReturnTraktorCF = nil
-        State.WasSeated = false
-
-        preloadArea((tcf and tcf.Position) or cf.Position)
-
-        -- Kembalikan traktor ke tempat semula (bila tadi dipakai)
-        local tractor = Config.AutoTraktor and getTraktor() or nil
-        local stillSeated = false
-        if tractor and tcf then
-            stillSeated = seatedOn(tractor)
-            -- traktor selalu dikembalikan ke tempat semula (walau karakter sudah terlepas dari kursi)
-            pcall(function() tractor:PivotTo(tcf) end)
-            zeroVelocity(tractor)
-            if not stillSeated then dbg("Karakter sudah tidak di traktor saat balik; traktor tetap dikembalikan") end
-        end
-
-        -- Karakter: tetap di traktor (tidak turun) bila StayOnTraktor / sudah duduk dari awal,
-        -- selain itu balik ke posisi asal
-        if not (stillSeated and (wasSeated or Config.StayOnTraktor)) then
-            local hrp = getHRP()
-            if not hrp then return end
-            pcall(function()
-                hrp.AssemblyLinearVelocity = Vector3.zero
-                hrp.AssemblyAngularVelocity = Vector3.zero
-                hrp.CFrame = cf
-            end)
-        end
-        State.LastStatus = "Selesai ambil kado, balik ke posisi semula."
-        dbg(State.LastStatus)
-        cb.update()
-    end
-
-    -- Tunggu kado terambil. Return (true/false, alasan)
-    -- Prioritas: event KadoDiambil. Objek hilang dipakai bila listener event tidak terpasang,
-    -- atau bila event tidak datang dalam EventGrace detik setelah objek hilang.
-    local function waitTaken(obj, before, maxWait)
+    -- return: "done" (minigame selesai), "timeout" (masih tampil), "notfound"
+    local function tapMinigame(maxTime)
+        maxTime = maxTime or Config.TapMaxTime
+        local lbl
         local t0 = os.clock()
-        local goneAt = nil
-        local limit = maxWait or Config.PickupWait
-        while os.clock() - t0 < limit and State.Running do
-            if State.TakenCount > before then return true, "event KadoDiambil" end
-            if not obj.Parent then
-                goneAt = goneAt or os.clock()
-                if not Config.RequireTakenEvent or not kadoDiambilConn then
-                    return true, "objek hilang"
-                end
-                if os.clock() - goneAt >= Config.EventGrace then
-                    return true, "objek hilang (event tidak datang)"
-                end
-            end
+        while State.Running and isScriptRunning and os.clock() - t0 < Config.FindTimeout do
+            lbl = findMinigame()
+            if lbl then break end
             task.wait(0.05)
         end
-        return false, "timeout"
+        if not lbl then
+            if Config.Debug then dumpGui() end
+            return "notfound"
+        end
+
+        setStatus("👆 Mengetuk cepat...")
+        local targets = findClickTargets(lbl)
+        local interval = 1 / math.max(Config.TapsPerSec, 1)
+        local startT = os.clock()
+        while State.Running and isScriptRunning and os.clock() - startT < maxTime do
+            if not isVisible(lbl) then return "done" end
+            pressTargets(targets)
+            local aim = (targets[1] and targets[1].Parent) and targets[1] or (lbl.Parent or lbl)
+            local pos = centerOf(aim)
+            tapAt(pos.X, pos.Y)
+            tapAt(pos.X + 2, pos.Y + 1) -- 2 ketukan per putaran biar tidak ketinggalan
+            task.wait(interval)
+        end
+        return isVisible(lbl) and "timeout" or "done"
     end
 
-    local function startWorker()
-        State.Running = true
-        applyAntiPause()
-        task.spawn(function() pcall(connectEvents) end) -- jangan blok UI bila path remote lambat
-        startWatcher()
-        if workerThread then return end
-        workerThread = task.spawn(function()
-            local lastRetry = os.clock()
-            local lastHintTp = 0
-            local lastActivity = os.clock()
-            local lastAP = 0
-            local lastScan = 0
-            local lastBoardLog = 0
-            while State.Running and isScriptRunning do
-                local foundAny, waitingAny = false, false
-                local now = os.clock()
-
-                -- Terapkan ulang anti gameplay pause berkala (server bisa mengembalikan nilainya)
-                if Config.AntiPause and now - lastAP > 1 then
-                    lastAP = now
-                    applyAntiPause()
+    -- return: berhasil?, alasan penolakan (kalau ada)
+    local function remotePull()
+        local success, reason = false, nil
+        local ok, err = pcall(function()
+            local res = table.pack(Tarik:InvokeServer(table.unpack(Config.TARIK_ARGS)))
+            log("Tarik hasil:", table.unpack(res, 1, res.n))
+            local r = res[1]
+            if type(r) == "table" then
+                if r.ok == false then
+                    reason = reasonOf(r) or "ditolak"
+                else
+                    success = true
                 end
-
-                -- Coba sambungkan ulang listener bila belum terpasang
-                if (not kadoJatuhConn or not kadoDiambilConn) and now - lastRetry > 8 then
-                    lastRetry = now
-                    task.spawn(function() pcall(connectEvents) end)
-                end
-
-                -- Proses satu kado: tunggu mendarat -> TP -> ambil. Return true bila ada aksi/penantian
-                local handledSet = {}
-                local function handle(obj, pos, label)
-                    if isTaken(obj) or handledSet[obj] then return end
-                    handledSet[obj] = true
-                    foundAny = true
-                    State.LastKado = label
-                    if not hasLanded(obj, pos) then
-                        waitingAny = true
-                        State.LastStatus = "Menunggu " .. label .. " selesai jatuh..."
-                        cb.update()
-                        return
-                    end
-                    local t = landTrack[obj]
-                    local n = os.clock()
-                    if t and n < t.nextTry then return end
-                    if t then
-                        t.nextTry = n + Config.RetryCooldown
-                        t.tries = (t.tries or 0) + 1
-                    end
-                    State.LastStatus = "Mendarat! TP ke " .. label .. "..."
-                    cb.update()
-                    -- Kado sebelumnya belum terambil? Tunggu dulu sebelum naik traktor lagi
-                    local pend = State.Pending
-                    if Config.WaitTakenBeforeBoard and Config.BoardPerKado and pend and pend.obj ~= obj
-                        and pend.obj.Parent and State.TakenCount <= pend.before then
-                        State.LastStatus = "Menunggu kado sebelumnya terambil dulu..."
-                        cb.update()
-                        waitTaken(pend.obj, pend.before)
-                    end
-                    State.Pending = nil
-
-                    saveOrigin()
-                    lastActivity = os.clock()
-                    local tpos = getTargetPos(obj, pos)
-                    -- Mode default: ambil kado tanpa traktor, naik traktor setelah SEMUA kado terambil
-                    local tractor = nil
-                    if Config.AutoTraktor and Config.BoardPerKado then
-                        tractor = ensureOnTraktor()
-                    end
-                    preloadArea(tpos)
-                    moveToKado(tpos, tractor)
-                    task.wait(Config.TpSettleDelay)
-
-                    -- Terlempar/lepas dari kursi setelah pindah? naik ulang lalu pindah lagi
-                    if Config.AutoTraktor and tractor and not seatedOn(tractor) then
-                        dbg("Lepas dari traktor setelah pindah ke " .. label .. ", naik ulang")
-                        tractor = ensureOnTraktor()
-                        preloadArea(tpos)
-                        moveToKado(tpos, tractor)
-                        task.wait(Config.TpSettleDelay)
-                    end
-                    dbg(string.format("%s: duduk di traktor = %s", label, tostring(seatedOn(tractor))))
-                    local takenBefore = State.TakenCount
-                    local taken, why = false, "-"
-                    local loopStart = os.clock()
-                    local round = 0
-
-                    -- LOOP: TP persis di kado -> ambil -> cek terambil; ulangi sampai terambil
-                    repeat
-                        round += 1
-                        if round > 1 then
-                            -- ikuti posisi kado terbaru, TP ulang persis di kado
-                            tpos = getTargetPos(obj, tpos)
-                            moveToKado(tpos, tractor)
-                            task.wait(Config.TpSettleDelay)
-                        end
-                        State.LastStatus = string.format("Ambil %s (percobaan %d)...", label, round)
-                        cb.update()
-                        interactKado(obj)
-
-                        taken, why = waitTaken(obj, takenBefore, Config.LoopRetryInterval)
-                        if taken then break end
-                        if not obj.Parent then
-                            -- objek hilang: beri kesempatan event KadoDiambil datang untuk konfirmasi
-                            taken, why = waitTaken(obj, takenBefore, Config.EventGrace + 0.3)
-                            break
-                        end
-                    until not Config.LoopUntilTaken or not State.Running or not isScriptRunning
-                        or (os.clock() - loopStart) >= Config.LoopMaxTime
-
-                    dbg(string.format("%s terambil = %s (%s) setelah %d percobaan, %.1fs",
-                        label, tostring(taken), why, round, os.clock() - loopStart))
-
-                    -- 1 kado diambil -> balik ke posisi awal, lalu lanjut kado berikutnya
-                    if Config.AutoReturn and Config.ReturnPerKado then
-                        returnToOrigin()
-                        lastActivity = os.clock()
-                    end
-
-                    if taken then
-                        -- tandai terambil: jangan TP ke kado ini lagi & keluarkan dari antrean
-                        takenObjs[obj] = os.clock()
-                        State.ActiveQueue[label] = nil
-                        State.QueuedAt[label] = nil
-                        State.Pending = nil
-                        State.WaveTaken += 1
-                        State.LastTakenAt = os.clock()
-                        lastActivity = os.clock()
-                        spawned[obj] = nil
-                        if Config.BoardPerKado then
-                            -- kado terambil -> jeda, baru naik traktor lagi untuk kado berikutnya
-                            task.wait(Config.BoardAfterTakenDelay)
-                        end
-                    else
-                        State.Pending = { obj = obj, before = takenBefore }
-                        -- terlalu sering gagal -> lewati kado ini supaya tidak memblokir proses selanjutnya
-                        if t and (t.tries or 0) >= Config.MaxTries then
-                            dbg(label .. " gagal terambil " .. t.tries .. "x, dilewati")
-                            takenObjs[obj] = os.clock()
-                            spawned[obj] = nil
-                            State.Pending = nil
-                        end
-                    end
-                end
-
-                -- 1. Prioritas kado dari event KadoJatuh / watcher
-                for kadoName in pairs(State.ActiveQueue) do
-                    if not State.Running or not isScriptRunning then break end
-                    local obj, pos = findKadoInWorkspace(kadoName)
-                    if obj and pos then
-                        handle(obj, pos, kadoName)
-                        if not obj.Parent then
-                            State.ActiveQueue[kadoName] = nil
-                            State.QueuedAt[kadoName] = nil
-                        end
-                    elseif now - (State.QueuedAt[kadoName] or now) > Config.QueueGrace then
-                        -- Sudah lama tidak muncul di Workspace -> buang dari antrean
-                        State.ActiveQueue[kadoName] = nil
-                        State.QueuedAt[kadoName] = nil
-                    else
-                        -- Event sudah datang tapi objek belum ada di client (replikasi/streaming)
-                        waitingAny = true
-                        State.LastStatus = "Menunggu " .. kadoName .. " muncul di Workspace..."
-                        if State.LastHintPos and now - lastHintTp > 1.5 then
-                            lastHintTp = now
-                            safeTeleport(State.LastHintPos) -- pancing streaming area kado
-                            State.LastHintPos = nil        -- hanya sekali, jangan TP berulang ke posisi lama
-                        end
-                        cb.update()
-                    end
-                end
-
-                -- 2. Deteksi SEMUA kado yang spawn: watcher + scan ulang berkala, lalu proses satu per satu
-                if Config.FallbackScan then
-                    if State.ForceScan or now - lastScan >= Config.RescanInterval then
-                        State.ForceScan = false
-                        lastScan = now
-                        for _, item in ipairs(scanAllKado()) do
-                            registerSpawn(item.obj)
-                        end
-                    end
-
-                    local targets = {}
-                    for o in pairs(spawned) do
-                        if not o.Parent then
-                            spawned[o] = nil
-                        elseif not isTaken(o) and not handledSet[o] then
-                            local pos = getObjPos(o)
-                            if pos then table.insert(targets, { obj = o, pos = pos, name = o.Name }) end
-                        end
-                    end
-                    table.sort(targets, function(x, y)
-                        local nx = tonumber(x.name:match("%d+")) or 0
-                        local ny = tonumber(y.name:match("%d+")) or 0
-                        if nx ~= ny then return nx < ny end
-                        return string.lower(x.name) < string.lower(y.name)
-                    end)
-                    for _, item in ipairs(targets) do
-                        if not State.Running or not isScriptRunning then break end
-                        handle(item.obj, item.pos, item.name)
-                    end
-                end
-
-                -- Auto balik: tidak ada kado tersisa & sudah diam selama ReturnDelay
-                if State.ReturnCFrame then
-                    local busy = foundAny or waitingAny or next(State.ActiveQueue) ~= nil
-                    if busy then
-                        lastActivity = os.clock()
-                    elseif os.clock() - lastActivity >= Config.ReturnDelay then
-                        returnToOrigin()
-                    end
-                end
-
-                -- Semua kado sudah terambil -> naik traktor (setelah balik ke posisi awal)
-                local waveCount = math.max(State.WaveTaken, State.TakenCount - State.BoardedAt)
-                if Config.AutoTraktor and not Config.BoardPerKado and waveCount > 0 and not State.ReturnCFrame then
-                    local remaining = 0
-                    for o in pairs(spawned) do
-                        if o.Parent and not isTaken(o) then remaining += 1 end
-                    end
-                    local busy = foundAny or waitingAny or next(State.ActiveQueue) ~= nil or remaining > 0
-                    local idle = os.clock() - lastActivity
-                    local sinceTake = os.clock() - State.LastTakenAt
-                    local ready = (not busy and (idle >= Config.AllTakenDelay or waveCount >= Config.ExpectedCount))
-                        or sinceTake >= Config.BoardForceAfter
-
-                    if ready then
-                        State.WaveTaken = 0
-                        State.BoardedAt = State.TakenCount
-                        State.LastStatus = "Semua kado terambil (" .. waveCount .. "), naik traktor..."
-                        dbg(State.LastStatus .. (busy and " [paksa: sisa/antrean masih ada]" or ""))
-                        cb.update()
-                        local t = ensureOnTraktor()
-                        State.LastStatus = t and "Semua kado terambil. Sudah naik traktor."
-                            or "Semua kado terambil, tapi gagal naik traktor."
-                        dbg(State.LastStatus)
-                        cb.update()
-                    elseif os.clock() - lastBoardLog >= 3 then
-                        lastBoardLog = os.clock()
-                        dbg(string.format("Belum naik traktor: terambil=%d sisaObjek=%d antrean=%d foundAny=%s waiting=%s idle=%.1fs sejakAmbil=%.1fs",
-                            waveCount, remaining, (function() local c = 0 for _ in pairs(State.ActiveQueue) do c += 1 end return c end)(),
-                            tostring(foundAny), tostring(waitingAny), idle, sinceTake))
-                    end
-                end
-
-                task.wait(waitingAny and Config.LandPollInterval or Config.LoopInterval)
+            elseif r == false then
+                reason = type(res[2]) == "string" and res[2] or "ditolak"
+            else
+                success = true
             end
-            workerThread = nil
         end)
+        if not ok then reason = tostring(err) end
+        if reason then warn("[AutoMancing] Tarik ditolak:", reason) end
+        return success, reason
     end
 
-    local function stopWorker()
+    -- ----------------------------------------------------
+    -- LOOP UTAMA
+    -- ----------------------------------------------------
+    local rejectCount = 0
+    local busyCount = 0
+    local lastThrow = 0
+
+    local function fishLoop()
+        if not resolveRemotes() then
+            State.Running = false
+            setStatus("⚠ Remote MancingService tidak ditemukan")
+            workerThread = nil
+            update()
+            return
+        end
+        connectSambar()
+
+        while State.Running and isScriptRunning do
+            biteReceived = false
+            waitingBite = false
+
+            -- 1) pastikan minigame sebelumnya sudah selesai (lempar saat minigame aktif ditolak)
+            local w0 = os.clock()
+            while State.Running and findMinigame() and os.clock() - w0 < 1.5 do
+                setStatus("⏳ Menunggu minigame selesai...")
+                task.wait(0.1)
+            end
+
+            -- 2) patuhi cooldown minimal antar lemparan
+            local gap = Config.MinThrowGap - (os.clock() - lastThrow)
+            if gap > 0 then task.wait(gap) end
+            if not State.Running then break end
+
+            setStatus("🎣 Melempar...")
+            lastThrow = os.clock()
+            biteReceived = false
+            waitingBite = true -- aktif sebelum lempar, supaya sambaran cepat tidak terlewat
+            local args = getLemparArgs()
+            if not args then
+                waitingBite = false
+                setStatus("⚠ Karakter tidak ditemukan")
+                task.wait(1)
+                continue
+            end
+            local rejected, reason = false, nil
+            local busy = false
+            local bonus
+            local ok, err = pcall(function()
+                local n = args.n or #args
+                log("Lempar args:", table.unpack(args, 1, n))
+                local res = table.pack(Lempar:InvokeServer(table.unpack(args, 1, n)))
+                log("Lempar hasil:", table.unpack(res, 1, res.n))
+                local r = res[1]
+                if type(r) == "table" then
+                    bonus = r.bonus
+                    if r.ok == false then
+                        rejected = true
+                        reason = reasonOf(r)
+                        busy = r.sibuk == true
+                            or (type(reason) == "string" and string.find(reason:lower(), "masih di air", 1, true) ~= nil)
+                    end
+                elseif r == false then
+                    rejected = true
+                end
+            end)
+
+            local rtext = type(reason) == "string" and reason:lower() or ""
+
+            -- "terlalu jauh" di mode manual: pindah ke vector otomatis
+            if ok and rejected and not busy and string.find(rtext, "jauh", 1, true) and not Config.AutoVector then
+                waitingBite = false
+                Config.AutoVector = true
+                resetScan()
+                setVectorInfo(true, "📍 Vector otomatis (posisi karakter)")
+                if cb.vector then pcall(cb.vector) end
+                setStatus("📍 Terlalu jauh → pindah ke vector otomatis")
+                task.wait(0.6)
+                continue
+            end
+
+            -- Mode otomatis: server bilang terlalu jauh/dekat -> coba jarak lempar berikutnya
+            if ok and rejected and not busy and Config.AutoVector
+                and (string.find(rtext, "jauh", 1, true) or string.find(rtext, "dekat", 1, true)) then
+                waitingBite = false
+                if learnedForward then
+                    resetScan() -- jarak yang dulu berhasil sekarang gagal: cari ulang
+                else
+                    scanIdx += 1
+                end
+                if scanIdx > #SCAN then
+                    State.Running = false
+                    setStatus("⛔ Tak ada jarak diterima. Hadap ke air")
+                    break
+                end
+                setStatus(("🔎 Mencari jarak lempar (%d/%d)..."):format(scanIdx, #SCAN))
+                task.wait(0.3)
+                continue
+            end
+
+            if (not ok) or (rejected and not busy) then
+                waitingBite = false
+                rejectCount += 1
+                if not ok then warn("[AutoMancing] Lempar error:", err) end
+                if rejectCount >= Config.MaxReject then
+                    State.Running = false
+                    setStatus("⛔ Ditolak terus. Cek posisi/pancing")
+                    break
+                end
+                -- backoff bertahap: 0.5, 1, 2, 4 ... detik
+                local backoff = math.min(0.5 * 2 ^ (rejectCount - 1), Config.BackoffMax)
+                setStatus(("⚠ Ditolak (%d/%d)%s, tunggu %.1fs"):format(
+                    rejectCount, Config.MaxReject, reason and (": " .. tostring(reason):sub(1, 20)) or "", backoff))
+                task.wait(backoff)
+                continue
+            end
+
+            if busy then
+                -- kail masih di air: jangan lempar lagi, tunggu sambar
+                busyCount += 1
+                waitingBite = true
+                setStatus("🪝 Kail masih di air, menunggu sambar...")
+                if busyCount % 2 == 0 then
+                    local okp = remotePull()
+                    if okp then
+                        State.Catch += 1
+                        setStatus("✅ Kail dibereskan")
+                        busyCount = 0
+                        waitingBite = false
+                        task.wait(Config.LoopDelay)
+                        continue
+                    end
+                end
+            else
+                busyCount = 0
+                rejectCount = 0
+                if Config.AutoVector and not learnedForward then
+                    learnedForward = lastForward
+                    log("Jarak lempar diterima server:", lastForward, "stud")
+                end
+                if bonus then
+                    setStatus(("🎣 Lempar OK (bonus x%s)"):format(tostring(bonus)))
+                end
+            end
+
+            setStatus("⏳ Menunggu sambar...")
+            local t0 = os.clock()
+            local t = 0
+            while State.Running and isScriptRunning and not biteReceived and t < Config.BiteTimeout do
+                task.wait()
+                t = os.clock() - t0
+            end
+            waitingBite = false
+
+            if not State.Running or not isScriptRunning then break end
+
+            if biteReceived then
+                setStatus("🐟 Sambar! Menarik...")
+                if Config.PullDelay > 0 then task.wait(Config.PullDelay) end
+                local mode = Config.PullMode
+                local success, pullReason = false, nil
+                if mode == "remote" then
+                    success, pullReason = remotePull()
+                elseif mode == "tap" then
+                    success = (tapMinigame(Config.TapMaxTime) == "done")
+                else -- hybrid: ketuk sebentar, lalu kirim Tarik sebelum ikan pergi
+                    local res = tapMinigame(Config.HybridTapTime)
+                    if res == "done" then
+                        success = true
+                    else
+                        setStatus("↪ Kirim Tarik sekarang...")
+                        success, pullReason = remotePull()
+                    end
+                end
+                if success then
+                    State.Catch += 1
+                    setStatus("✅ Berhasil ditarik")
+                else
+                    local msg = pullReason and tostring(pullReason):sub(1, 28) or "gagal"
+                    setStatus("⚠ Tarik: " .. msg)
+                end
+            else
+                setStatus("⌛ Timeout, lempar ulang")
+            end
+
+            task.wait(Config.LoopDelay)
+        end
+
         State.Running = false
+        waitingBite = false
+        disconnectSambar()
+        workerThread = nil
+        setStatus("⏹ Berhenti")
+    end
+
+    local function start()
+        if workerThread then return end
+        State.Running = true
+        State.Catch = 0
+        State.StartTime = os.clock()
+        rejectCount, busyCount = 0, 0
+        resetScan()
+        update()
+        workerThread = task.spawn(fishLoop)
+    end
+
+    local function stop()
+        State.Running = false
+        waitingBite = false
+        disconnectSambar()
         if workerThread then
-            task.cancel(workerThread)
+            pcall(task.cancel, workerThread)
             workerThread = nil
         end
-        stopWatcher()
-        resetLandTrack()
-        table.clear(spawned)
-        State.WaveTaken = 0
-        State.BoardedAt = State.TakenCount
-        if Config.AutoReturn then pcall(returnToOrigin) end
-        State.ReturnCFrame = nil
-        State.LastStatus = "Stopped"
-        cb.update()
+        setStatus("⏹ Berhenti")
     end
-
-    local function stopAll()
-        stopWorker()
-        if kadoJatuhConn then kadoJatuhConn:Disconnect() kadoJatuhConn = nil end
-        if kadoDiambilConn then kadoDiambilConn:Disconnect() kadoDiambilConn = nil end
-        for _, c in ipairs(debugConns) do pcall(function() c:Disconnect() end) end
-        table.clear(debugConns)
-    end
-
-    -- Pasang listener sejak awal (di thread terpisah agar loading tidak tertahan)
-    task.spawn(function() pcall(connectEvents) end)
 
     return {
-        Config = Config,
-        State = State,
-        cb = cb,
-        startWorker = startWorker,
-        stopWorker = stopWorker,
-        stopAll = stopAll,
+        cb = cb, Config = Config, State = State,
+        start = start, stop = stop, resetScan = resetScan,
+        setVectorInfo = setVectorInfo,
+        stopAll = stop,
     }
 end)()
 
@@ -5024,7 +4093,7 @@ do
 
     -- MODE HEMAT: kalau true, efek dekoratif (ember, pulsa, border berputar) dimatikan
     -- total supaya HP/perangkat lemah tidak ngeframe. Toggle-nya ada di GUI (tab Anti-Detect).
-    PerfState = PerfState or { SaveMode = false }
+    PerfState = PerfState or { SaveMode = true } -- default HEMAT: efek visual mati supaya ringan
     local decorTweens = {}
     local embers = {}
 
@@ -5092,6 +4161,7 @@ do
             { Position = UDim2.fromScale(x, -0.05) }
         )
         embers[i] = { f = f, tw = tw }
+        if PerfState.SaveMode then f.Visible = false end
         table.insert(decorTweens, tw)
     end
 
@@ -6108,7 +5178,7 @@ local GoatDungAuto = (function()
         if (now - lastScan) < 0.25 then return end
         lastScan = now
         cache = {}
-        for _, obj in ipairs(Workspace:GetDescendants()) do
+        for _, obj in ipairs(getWorldDescendants()) do
             if obj:IsA("BasePart") and obj.Name == TARGET_NAME
                 and obj.Parent and obj.Parent.Name == PARENT_NAME then
                 table.insert(cache, obj)
@@ -6473,14 +5543,15 @@ local function buildTernakPage()
     -- Pembaruan berkala tampilan tangki traktor di GUI
     task.spawn(function()
         while isScriptRunning do
-            if H.readTraktorTank then
+            -- scan UI/Traktor itu mahal: hanya dijalankan saat fitur Masukkan Kotoran aktif
+            if MasukkanState.Running and H.readTraktorTank then
                 local liveTank = H.readTraktorTank()
                 if liveTank ~= nil and liveTank ~= MasukkanState.Tank then
                     MasukkanState.Tank = liveTank
                     H.cb.masukkan()
                 end
             end
-            task.wait(1.5)
+            task.wait(3)
         end
     end)
 
@@ -6750,12 +5821,14 @@ local function buildTernakPage()
 
     task.spawn(function()
         while TernakPage.Parent and ScreenGui.Parent do
-            local state = GoatDungAuto.State
-            goatStatus.Text = string.format("%s | Total: %d", state.LastStatus, state.Taken)
-            if not state.Running and goatBtn.Parent then
-                paintSwitch(goatBtn, false)
+            if TernakPage.Visible then
+                local state = GoatDungAuto.State
+                goatStatus.Text = string.format("%s | Total: %d", state.LastStatus, state.Taken)
+                if not state.Running and goatBtn.Parent then
+                    paintSwitch(goatBtn, false)
+                end
             end
-            task.wait(0.5)
+            task.wait(0.8)
         end
     end)
 
@@ -7396,18 +6469,20 @@ local DombaPage = (function()
 
     task.spawn(function()
         while page.Parent and ScreenGui.Parent do
-            local id = getLocalSheepId()
-            statusLbl.Text = id
-                and string.format("ID: %s | Taruh: %d | Gendong: %d | Pakan: %d", id, SheepState.PlaceCount, SheepState.CarryCount, SheepState.FeedFill)
-                or string.format("ID: menunggu Domba_<ID> | Taruh: %d | Gendong: %d", SheepState.PlaceCount, SheepState.CarryCount)
-            if not SheepState.PlaceRunning then paintSwitch(placeBtn, false) end
-            if not SheepState.CarryRunning then paintSwitch(carryBtn, false) end
-            if not SheepState.FeedRunning then paintSwitch(feedBtn, false) end
-            if not SheepState.PairRunning then paintSwitch(pairBtn, false) end
-            pairLbl.Text = (SheepState.PairRunning and SheepState.PairStep)
-                and string.format("📥🐑 Putaran #%d (%s)", SheepState.PairCount + 1, SheepState.PairStep)
-                or "📥🐑 Taruh > Tunggu > Gendong 1x1"
-            task.wait(0.6)
+            if page.Visible then
+                local id = getLocalSheepId()
+                statusLbl.Text = id
+                    and string.format("ID: %s | Taruh: %d | Gendong: %d | Pakan: %d", id, SheepState.PlaceCount, SheepState.CarryCount, SheepState.FeedFill)
+                    or string.format("ID: menunggu Domba_<ID> | Taruh: %d | Gendong: %d", SheepState.PlaceCount, SheepState.CarryCount)
+                if not SheepState.PlaceRunning then paintSwitch(placeBtn, false) end
+                if not SheepState.CarryRunning then paintSwitch(carryBtn, false) end
+                if not SheepState.FeedRunning then paintSwitch(feedBtn, false) end
+                if not SheepState.PairRunning then paintSwitch(pairBtn, false) end
+                pairLbl.Text = (SheepState.PairRunning and SheepState.PairStep)
+                    and string.format("📥🐑 Putaran #%d (%s)", SheepState.PairCount + 1, SheepState.PairStep)
+                    or "📥🐑 Taruh > Tunggu > Gendong 1x1"
+            end
+            task.wait(0.8)
         end
         stopDombaWorkers()
     end)
@@ -7540,7 +6615,7 @@ local BlindboxPage = (function()
     end
 
     local CooldownInput = makeInput("GachaCooldownInput", "Detik antar putaran 10x", GachaConfig.CycleCooldown, "JEDA ANTAR PUTARAN (DETIK):", 4)
-    local ClaimInput = makeInput("GachaClaimDelayInput", "Detik antar box", GachaConfig.ClaimDelay, "JEDA BUKA TIAP BOX (DETIK):", 46)
+    local ClaimInput = makeInput("GachaClaimDelayInput", "0 = instan (10 box sekaligus)", GachaConfig.ClaimDelay, "JEDA BUKA TIAP BOX (0 = INSTAN):", 46)
 
     table.insert(Connections, CooldownInput.FocusLost:Connect(function()
         local n = tonumber(CooldownInput.Text)
@@ -7553,7 +6628,7 @@ local BlindboxPage = (function()
     table.insert(Connections, ClaimInput.FocusLost:Connect(function()
         local n = tonumber(ClaimInput.Text)
         if n then
-            GachaConfig.ClaimDelay = math.clamp(n, 0.05, 10)
+            GachaConfig.ClaimDelay = math.clamp(n, 0, 10)
         end
         ClaimInput.Text = tostring(GachaConfig.ClaimDelay)
     end))
@@ -7824,7 +6899,9 @@ local DetectPage = (function()
 
     task.spawn(function()
         while isScriptRunning do
-            sub.Text = string.format("Jitter: %d | Rate-Limited: %d", AntiDetect.state.JitterCount, AntiDetect.state.BlockCount)
+            if page.Visible then
+                sub.Text = string.format("Jitter: %d | Rate-Limited: %d", AntiDetect.state.JitterCount, AntiDetect.state.BlockCount)
+            end
             task.wait(2)
         end
     end)
@@ -7833,483 +6910,37 @@ local DetectPage = (function()
 end)()
 
 -- ========================================================
--- TAB: AUTO TEMBAK JAM AJAIB PAGE
+-- TAB: AUTO MANCING PAGE
 -- ========================================================
-local JamAjaibPage = (function()
-    local J = JamAjaibHub
-    local Config, State = J.Config, J.State
+local MancingPage = (function()
+    local M = MancingHub
+    local Config, State = M.Config, M.State
 
     local page = Instance.new("Frame")
-    page.Name = "JamAjaibPage"
+    page.Name = "MancingPage"
     page.Size = UDim2.new(1, 0, 1, 0)
     page.BackgroundTransparency = 1
     page.Visible = false
     page.Parent = ContentFrame
 
-    -- Card 1: Status & Info
-    local statusCard = createModernCard(page, 46, 0)
-    local ico = Instance.new("TextLabel")
-    ico.Size = UDim2.new(0, 24, 0, 24)
-    ico.Position = UDim2.new(0, 12, 0.5, -12)
-    ico.BackgroundTransparency = 1
-    ico.Font = Enum.Font.GothamBold
-    ico.Text = "⏰"
-    ico.TextSize = 16
-    ico.Parent = statusCard
+    -- Card status utama
+    local statusCard = createModernCard(page, 48, 0)
 
-    local title = Instance.new("TextLabel")
-    title.Size = UDim2.new(1, -120, 0, 16)
-    title.Position = UDim2.new(0, 42, 0, 6)
-    title.BackgroundTransparency = 1
-    title.Font = Enum.Font.GothamBold
-    title.Text = "Auto Tembak Jam Ajaib"
-    title.TextColor3 = Color3.fromRGB(240, 240, 250)
-    title.TextSize = 11
-    title.TextXAlignment = Enum.TextXAlignment.Left
-    title.Parent = statusCard
-
-    local sub = Instance.new("TextLabel")
-    sub.Size = UDim2.new(1, -120, 0, 14)
-    sub.Position = UDim2.new(0, 42, 0, 24)
-    sub.BackgroundTransparency = 1
-    sub.Font = Enum.Font.Gotham
-    sub.Text = "Lv10: 0 | Lv9: 0 | Tembak: 0"
-    sub.TextColor3 = Color3.fromRGB(140, 145, 165)
-    sub.TextSize = 9.5
-    sub.TextXAlignment = Enum.TextXAlignment.Left
-    sub.Parent = statusCard
-
-    local badge = Instance.new("Frame")
-    badge.Size = UDim2.new(0, 68, 0, 22)
-    badge.Position = UDim2.new(1, -78, 0.5, -11)
-    badge.BackgroundColor3 = Color3.fromRGB(30, 33, 46)
-    badge.BorderSizePixel = 0
-    badge.Parent = statusCard
-    Instance.new("UICorner", badge).CornerRadius = UDim.new(0, 6)
-
-    local badgeText = Instance.new("TextLabel")
-    badgeText.Size = UDim2.new(1, 0, 1, 0)
-    badgeText.BackgroundTransparency = 1
-    badgeText.Font = Enum.Font.GothamBold
-    badgeText.Text = "● OFF"
-    badgeText.TextColor3 = Color3.fromRGB(160, 165, 185)
-    badgeText.TextSize = 9
-    badgeText.Parent = badge
-
-    -- Helper make toggle card
-    local function makeToggleCard(posY, labelTxt, defaultVal, onToggle)
-        local card = createModernCard(page, 30, posY)
-        local lbl = Instance.new("TextLabel")
-        lbl.Size = UDim2.new(1, -90, 1, 0)
-        lbl.Position = UDim2.new(0, 10, 0, 0)
-        lbl.BackgroundTransparency = 1
-        lbl.Font = Enum.Font.GothamBold
-        lbl.Text = labelTxt
-        lbl.TextColor3 = Color3.fromRGB(230, 230, 245)
-        lbl.TextSize = 8.5
-        lbl.TextXAlignment = Enum.TextXAlignment.Left
-        lbl.Parent = card
-
-        local btn = Instance.new("TextButton")
-        btn.Size = UDim2.new(0, 54, 0, 20)
-        btn.Position = UDim2.new(1, -64, 0.5, -10)
-        btn.BackgroundColor3 = defaultVal and Color3.fromRGB(16, 185, 129) or Color3.fromRGB(45, 48, 65)
-        btn.BorderSizePixel = 0
-        btn.Font = Enum.Font.GothamBold
-        btn.Text = defaultVal and "ON" or "OFF"
-        btn.TextColor3 = Color3.fromRGB(255, 255, 255)
-        btn.TextSize = 9
-        btn.AutoButtonColor = false
-        btn.Parent = card
-        Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 5)
-
-        table.insert(Connections, btn.Activated:Connect(function()
-            local newVal = onToggle()
-            btn.Text = newVal and "ON" or "OFF"
-            btn.BackgroundColor3 = newVal and Color3.fromRGB(16, 185, 129) or Color3.fromRGB(45, 48, 65)
-        end))
-        return card, btn
-    end
-
-    makeToggleCard(48, "🎯 Target Kosan Level 10", Config.TargetLv10, function()
-        Config.TargetLv10 = not Config.TargetLv10
-        return Config.TargetLv10
-    end)
-
-    makeToggleCard(80, "🎯 Target Kosan Level 9", Config.TargetLv9, function()
-        Config.TargetLv9 = not Config.TargetLv9
-        return Config.TargetLv9
-    end)
-
-    makeToggleCard(112, "🏠 Hanya Kost Milik Sendiri", Config.OwnKosanOnly, function()
-        Config.OwnKosanOnly = not Config.OwnKosanOnly
-        return Config.OwnKosanOnly
-    end)
-
-    makeToggleCard(144, "🚀 Auto TP ke Depan Kosan", Config.AutoTP, function()
-        Config.AutoTP = not Config.AutoTP
-        return Config.AutoTP
-    end)
-
-    makeToggleCard(176, "👥 Tunggu Ada Penyewa (Lewati Kosong)", Config.WaitTenant, function()
-        Config.WaitTenant = not Config.WaitTenant
-        return Config.WaitTenant
-    end)
-
-    -- Card 7: Setting Delay (Delay Tembak & Delay TP Settle)
-    local delayCard = createModernCard(page, 54, 208)
-
-    -- Kolom Kiri: Delay Tembak
-    local dShootTitle = Instance.new("TextLabel")
-    dShootTitle.Size = UDim2.new(1/3, -10, 0, 12)
-    dShootTitle.Position = UDim2.new(0, 8, 0, 4)
-    dShootTitle.BackgroundTransparency = 1
-    dShootTitle.Font = Enum.Font.GothamBold
-    dShootTitle.Text = "⏱️ JEDA KE KOSAN BERIKUTNYA"
-    dShootTitle.TextColor3 = Color3.fromRGB(99, 102, 241)
-    dShootTitle.TextSize = 8
-    dShootTitle.TextXAlignment = Enum.TextXAlignment.Left
-    dShootTitle.Parent = delayCard
-
-    local shootBox = Instance.new("Frame")
-    shootBox.Size = UDim2.new(1/3, -10, 0, 24)
-    shootBox.Position = UDim2.new(0, 8, 0, 20)
-    shootBox.BackgroundColor3 = Color3.fromRGB(15, 16, 24)
-    shootBox.BorderSizePixel = 0
-    shootBox.Parent = delayCard
-    Instance.new("UICorner", shootBox).CornerRadius = UDim.new(0, 5)
-    local sbStroke = Instance.new("UIStroke", shootBox)
-    sbStroke.Color = Color3.fromRGB(42, 46, 66)
-    sbStroke.Thickness = 1
-
-    local minusShootBtn = Instance.new("TextButton")
-    minusShootBtn.Size = UDim2.new(0, 20, 1, 0)
-    minusShootBtn.Position = UDim2.new(0, 0, 0, 0)
-    minusShootBtn.BackgroundColor3 = Color3.fromRGB(30, 33, 48)
-    minusShootBtn.BorderSizePixel = 0
-    minusShootBtn.Font = Enum.Font.GothamBold
-    minusShootBtn.Text = "−"
-    minusShootBtn.TextColor3 = Color3.fromRGB(200, 205, 230)
-    minusShootBtn.TextSize = 12
-    minusShootBtn.AutoButtonColor = false
-    minusShootBtn.Parent = shootBox
-    Instance.new("UICorner", minusShootBtn).CornerRadius = UDim.new(0, 4)
-
-    local plusShootBtn = Instance.new("TextButton")
-    plusShootBtn.Size = UDim2.new(0, 20, 1, 0)
-    plusShootBtn.Position = UDim2.new(1, -20, 0, 0)
-    plusShootBtn.BackgroundColor3 = Color3.fromRGB(30, 33, 48)
-    plusShootBtn.BorderSizePixel = 0
-    plusShootBtn.Font = Enum.Font.GothamBold
-    plusShootBtn.Text = "+"
-    plusShootBtn.TextColor3 = Color3.fromRGB(200, 205, 230)
-    plusShootBtn.TextSize = 12
-    plusShootBtn.AutoButtonColor = false
-    plusShootBtn.Parent = shootBox
-    Instance.new("UICorner", plusShootBtn).CornerRadius = UDim.new(0, 4)
-
-    local shootInput = Instance.new("TextBox")
-    shootInput.Size = UDim2.new(1, -44, 1, 0)
-    shootInput.Position = UDim2.new(0, 22, 0, 0)
-    shootInput.BackgroundTransparency = 1
-    shootInput.Font = Enum.Font.GothamBold
-    shootInput.Text = string.format("%.2f", Config.ShootDelay)
-    shootInput.TextColor3 = Color3.fromRGB(245, 245, 255)
-    shootInput.TextSize = 9
-    shootInput.ClearTextOnFocus = false
-    shootInput.Parent = shootBox
-
-    table.insert(Connections, minusShootBtn.Activated:Connect(function()
-        Config.ShootDelay = math.clamp(math.round((Config.ShootDelay - 0.05) * 100) / 100, 0.05, 10.0)
-        shootInput.Text = string.format("%.2f", Config.ShootDelay)
-    end))
-
-    table.insert(Connections, plusShootBtn.Activated:Connect(function()
-        Config.ShootDelay = math.clamp(math.round((Config.ShootDelay + 0.05) * 100) / 100, 0.05, 10.0)
-        shootInput.Text = string.format("%.2f", Config.ShootDelay)
-    end))
-
-    table.insert(Connections, shootInput.FocusLost:Connect(function()
-        local val = tonumber(shootInput.Text)
-        if val and val >= 0.05 then
-            Config.ShootDelay = math.clamp(val, 0.05, 60.0)
-        end
-        shootInput.Text = string.format("%.2f", Config.ShootDelay)
-    end))
-
-    -- Kolom Kanan: Delay TP Settle
-    local dTpTitle = Instance.new("TextLabel")
-    dTpTitle.Size = UDim2.new(1/3, -10, 0, 12)
-    dTpTitle.Position = UDim2.new(1/3, 3, 0, 4)
-    dTpTitle.BackgroundTransparency = 1
-    dTpTitle.Font = Enum.Font.GothamBold
-    dTpTitle.Text = "🚀 TP SETTLE (DTK)"
-    dTpTitle.TextColor3 = Color3.fromRGB(99, 102, 241)
-    dTpTitle.TextSize = 8
-    dTpTitle.TextXAlignment = Enum.TextXAlignment.Left
-    dTpTitle.Parent = delayCard
-
-    local tpBox = Instance.new("Frame")
-    tpBox.Size = UDim2.new(1/3, -10, 0, 24)
-    tpBox.Position = UDim2.new(1/3, 3, 0, 20)
-    tpBox.BackgroundColor3 = Color3.fromRGB(15, 16, 24)
-    tpBox.BorderSizePixel = 0
-    tpBox.Parent = delayCard
-    Instance.new("UICorner", tpBox).CornerRadius = UDim.new(0, 5)
-    local tbStroke = Instance.new("UIStroke", tpBox)
-    tbStroke.Color = Color3.fromRGB(42, 46, 66)
-    tbStroke.Thickness = 1
-
-    local minusTpBtn = Instance.new("TextButton")
-    minusTpBtn.Size = UDim2.new(0, 20, 1, 0)
-    minusTpBtn.Position = UDim2.new(0, 0, 0, 0)
-    minusTpBtn.BackgroundColor3 = Color3.fromRGB(30, 33, 48)
-    minusTpBtn.BorderSizePixel = 0
-    minusTpBtn.Font = Enum.Font.GothamBold
-    minusTpBtn.Text = "−"
-    minusTpBtn.TextColor3 = Color3.fromRGB(200, 205, 230)
-    minusTpBtn.TextSize = 12
-    minusTpBtn.AutoButtonColor = false
-    minusTpBtn.Parent = tpBox
-    Instance.new("UICorner", minusTpBtn).CornerRadius = UDim.new(0, 4)
-
-    local plusTpBtn = Instance.new("TextButton")
-    plusTpBtn.Size = UDim2.new(0, 20, 1, 0)
-    plusTpBtn.Position = UDim2.new(1, -20, 0, 0)
-    plusTpBtn.BackgroundColor3 = Color3.fromRGB(30, 33, 48)
-    plusTpBtn.BorderSizePixel = 0
-    plusTpBtn.Font = Enum.Font.GothamBold
-    plusTpBtn.Text = "+"
-    plusTpBtn.TextColor3 = Color3.fromRGB(200, 205, 230)
-    plusTpBtn.TextSize = 12
-    plusTpBtn.AutoButtonColor = false
-    plusTpBtn.Parent = tpBox
-    Instance.new("UICorner", plusTpBtn).CornerRadius = UDim.new(0, 4)
-
-    local tpInput = Instance.new("TextBox")
-    tpInput.Size = UDim2.new(1, -44, 1, 0)
-    tpInput.Position = UDim2.new(0, 22, 0, 0)
-    tpInput.BackgroundTransparency = 1
-    tpInput.Font = Enum.Font.GothamBold
-    tpInput.Text = string.format("%.2f", Config.TpSettleDelay)
-    tpInput.TextColor3 = Color3.fromRGB(245, 245, 255)
-    tpInput.TextSize = 9
-    tpInput.ClearTextOnFocus = false
-    tpInput.Parent = tpBox
-
-    table.insert(Connections, minusTpBtn.Activated:Connect(function()
-        Config.TpSettleDelay = math.clamp(math.round((Config.TpSettleDelay - 0.05) * 100) / 100, 0.02, 5.0)
-        tpInput.Text = string.format("%.2f", Config.TpSettleDelay)
-    end))
-
-    table.insert(Connections, plusTpBtn.Activated:Connect(function()
-        Config.TpSettleDelay = math.clamp(math.round((Config.TpSettleDelay + 0.05) * 100) / 100, 0.02, 5.0)
-        tpInput.Text = string.format("%.2f", Config.TpSettleDelay)
-    end))
-
-    table.insert(Connections, tpInput.FocusLost:Connect(function()
-        local val = tonumber(tpInput.Text)
-        if val and val >= 0.02 then
-            Config.TpSettleDelay = math.clamp(val, 0.02, 10.0)
-        end
-        tpInput.Text = string.format("%.2f", Config.TpSettleDelay)
-    end))
-
-    -- Kolom Ketiga: Delay Lempar (sebelum jam ajaib dilempar)
-    local dThrowTitle = Instance.new("TextLabel")
-    dThrowTitle.Size = UDim2.new(1/3, -10, 0, 12)
-    dThrowTitle.Position = UDim2.new(2/3, -2, 0, 4)
-    dThrowTitle.BackgroundTransparency = 1
-    dThrowTitle.Font = Enum.Font.GothamBold
-    dThrowTitle.Text = "🎯 DELAY LEMPAR (DTK)"
-    dThrowTitle.TextColor3 = Color3.fromRGB(99, 102, 241)
-    dThrowTitle.TextSize = 8
-    dThrowTitle.TextXAlignment = Enum.TextXAlignment.Left
-    dThrowTitle.Parent = delayCard
-
-    local throwBox = Instance.new("Frame")
-    throwBox.Size = UDim2.new(1/3, -10, 0, 24)
-    throwBox.Position = UDim2.new(2/3, -2, 0, 20)
-    throwBox.BackgroundColor3 = Color3.fromRGB(15, 16, 24)
-    throwBox.BorderSizePixel = 0
-    throwBox.Parent = delayCard
-    Instance.new("UICorner", throwBox).CornerRadius = UDim.new(0, 5)
-    local thStroke = Instance.new("UIStroke", throwBox)
-    thStroke.Color = Color3.fromRGB(42, 46, 66)
-    thStroke.Thickness = 1
-
-    local minusThrowBtn = Instance.new("TextButton")
-    minusThrowBtn.Size = UDim2.new(0, 20, 1, 0)
-    minusThrowBtn.Position = UDim2.new(0, 0, 0, 0)
-    minusThrowBtn.BackgroundColor3 = Color3.fromRGB(30, 33, 48)
-    minusThrowBtn.BorderSizePixel = 0
-    minusThrowBtn.Font = Enum.Font.GothamBold
-    minusThrowBtn.Text = "−"
-    minusThrowBtn.TextColor3 = Color3.fromRGB(200, 205, 230)
-    minusThrowBtn.TextSize = 12
-    minusThrowBtn.AutoButtonColor = false
-    minusThrowBtn.Parent = throwBox
-    Instance.new("UICorner", minusThrowBtn).CornerRadius = UDim.new(0, 4)
-
-    local plusThrowBtn = Instance.new("TextButton")
-    plusThrowBtn.Size = UDim2.new(0, 20, 1, 0)
-    plusThrowBtn.Position = UDim2.new(1, -20, 0, 0)
-    plusThrowBtn.BackgroundColor3 = Color3.fromRGB(30, 33, 48)
-    plusThrowBtn.BorderSizePixel = 0
-    plusThrowBtn.Font = Enum.Font.GothamBold
-    plusThrowBtn.Text = "+"
-    plusThrowBtn.TextColor3 = Color3.fromRGB(200, 205, 230)
-    plusThrowBtn.TextSize = 12
-    plusThrowBtn.AutoButtonColor = false
-    plusThrowBtn.Parent = throwBox
-    Instance.new("UICorner", plusThrowBtn).CornerRadius = UDim.new(0, 4)
-
-    local throwInput = Instance.new("TextBox")
-    throwInput.Size = UDim2.new(1, -44, 1, 0)
-    throwInput.Position = UDim2.new(0, 22, 0, 0)
-    throwInput.BackgroundTransparency = 1
-    throwInput.Font = Enum.Font.GothamBold
-    throwInput.Text = string.format("%.2f", Config.ThrowDelay)
-    throwInput.TextColor3 = Color3.fromRGB(245, 245, 255)
-    throwInput.TextSize = 9
-    throwInput.ClearTextOnFocus = false
-    throwInput.Parent = throwBox
-
-    table.insert(Connections, minusThrowBtn.Activated:Connect(function()
-        Config.ThrowDelay = math.clamp(math.round((Config.ThrowDelay - 0.05) * 100) / 100, 0, 30.0)
-        throwInput.Text = string.format("%.2f", Config.ThrowDelay)
-    end))
-
-    table.insert(Connections, plusThrowBtn.Activated:Connect(function()
-        Config.ThrowDelay = math.clamp(math.round((Config.ThrowDelay + 0.05) * 100) / 100, 0, 30.0)
-        throwInput.Text = string.format("%.2f", Config.ThrowDelay)
-    end))
-
-    table.insert(Connections, throwInput.FocusLost:Connect(function()
-        local val = tonumber(throwInput.Text)
-        if val and val >= 0 then
-            Config.ThrowDelay = math.clamp(val, 0, 30.0)
-        end
-        throwInput.Text = string.format("%.2f", Config.ThrowDelay)
-    end))
-
-    -- Card 8: Log Riwayat Terakhir
-    local resultCard = createModernCard(page, 40, 264)
-    local resTitle = Instance.new("TextLabel")
-    resTitle.Size = UDim2.new(1, -24, 0, 11)
-    resTitle.Position = UDim2.new(0, 10, 0, 2)
-    resTitle.BackgroundTransparency = 1
-    resTitle.Font = Enum.Font.GothamBold
-    resTitle.Text = "RIWAYAT TEMBAK TERAKHIR"
-    resTitle.TextColor3 = Color3.fromRGB(99, 102, 241)
-    resTitle.TextSize = 7.5
-    resTitle.TextXAlignment = Enum.TextXAlignment.Left
-    resTitle.Parent = resultCard
-
-    local resDesc = Instance.new("TextLabel")
-    resDesc.Size = UDim2.new(1, -24, 0, 22)
-    resDesc.Position = UDim2.new(0, 10, 0, 14)
-    resDesc.BackgroundTransparency = 1
-    resDesc.Font = Enum.Font.Gotham
-    resDesc.Text = "Belum ada tembakan. Tekan START untuk mulai."
-    resDesc.TextColor3 = Color3.fromRGB(160, 165, 185)
-    resDesc.TextSize = 7.5
-    resDesc.TextWrapped = true
-    resDesc.TextXAlignment = Enum.TextXAlignment.Left
-    resDesc.Parent = resultCard
-
-    local toggleBtn, toggleGrad = createHeroToggle(page, "ToggleJamBtn", "▶  START AUTO TEMBAK JAM AJAIB", -44)
-
-    local function repaint()
-        if State.Running then
-            toggleGrad.Color = ColorSequence.new({
-                ColorSequenceKeypoint.new(0, Color3.fromRGB(52, 211, 153)),
-                ColorSequenceKeypoint.new(1, Color3.fromRGB(16, 185, 129))
-            })
-            toggleBtn.Text = "■  STOP AUTO TEMBAK (RUNNING)"
-            badgeText.Text = "● ACTIVE"
-            badgeText.TextColor3 = Color3.fromRGB(52, 211, 153)
-            badge.BackgroundColor3 = Color3.fromRGB(20, 45, 35)
-        else
-            toggleGrad.Color = ColorSequence.new({
-                ColorSequenceKeypoint.new(0, Color3.fromRGB(244, 63, 94)),
-                ColorSequenceKeypoint.new(1, Color3.fromRGB(225, 29, 72))
-            })
-            toggleBtn.Text = "▶  START AUTO TEMBAK JAM AJAIB"
-            badgeText.Text = "● OFF"
-            badgeText.TextColor3 = Color3.fromRGB(160, 165, 185)
-            badge.BackgroundColor3 = Color3.fromRGB(30, 33, 46)
-        end
-    end
-
-    J.cb.update = function()
-        if State.WaitingTenant then
-            sub.Text = string.format("Lv10: %d | Lv9: %d | ⏳ Menunggu Penyewa...", State.DetectedLv10, State.DetectedLv9)
-        else
-            sub.Text = string.format("Lv10: %d | Lv9: %d | Tembak: %d", State.DetectedLv10, State.DetectedLv9, State.ShotCount)
-        end
-        resDesc.Text = string.format("Target: %s | Status: %s | Sukses: %d/%d", State.LastTarget, State.LastResult, State.SuccessCount, State.ShotCount)
-        repaint()
-    end
-
-    table.insert(Connections, toggleBtn.Activated:Connect(function()
-        State.Running = not State.Running
-        if State.Running then
-            J.startWorker()
-        else
-            J.stopWorker()
-        end
-        repaint()
-    end))
-
-    return page
-end)()
-
--- ========================================================
--- TAB: AUTO TP KADO JATUH SANTA PAGE
--- ========================================================
-local KadoSantaPage = (function()
-    local K = KadoSantaHub
-    local Config, State = K.Config, K.State
-
-    local page = Instance.new("Frame")
-    page.Name = "KadoSantaPage"
-    page.Size = UDim2.new(1, 0, 1, 0)
-    page.BackgroundTransparency = 1
-    page.Visible = false
-    page.Parent = ContentFrame
-
-    -- Area isi yang bisa di-scroll (tombol START tetap di bawah, di luar scroll)
-    local body = Instance.new("ScrollingFrame")
-    body.Name = "KadoBody"
-    body.Size = UDim2.new(1, 0, 1, -52)
-    body.Position = UDim2.new(0, 0, 0, 0)
-    body.BackgroundTransparency = 1
-    body.BorderSizePixel = 0
-    body.ScrollBarThickness = 3
-    body.ScrollBarImageColor3 = Color3.fromRGB(99, 102, 241)
-    body.ScrollingDirection = Enum.ScrollingDirection.Y
-    body.CanvasSize = UDim2.new(0, 0, 0, 0)
-    body.AutomaticCanvasSize = Enum.AutomaticSize.Y
-    body.Parent = page
-
-    -- Card 1: Status
-    local statusCard = createModernCard(body, 48, 0)
-    local ico = Instance.new("TextLabel")
-    ico.Size = UDim2.new(0, 24, 0, 24)
-    ico.Position = UDim2.new(0, 12, 0.5, -12)
-    ico.BackgroundTransparency = 1
-    ico.Font = Enum.Font.GothamBold
-    ico.Text = "🎅"
-    ico.TextSize = 16
-    ico.Parent = statusCard
+    local icon = Instance.new("TextLabel")
+    icon.Size = UDim2.new(0, 24, 0, 24)
+    icon.Position = UDim2.new(0, 12, 0.5, -12)
+    icon.BackgroundTransparency = 1
+    icon.Font = Enum.Font.GothamBold
+    icon.Text = "🎣"
+    icon.TextSize = 16
+    icon.Parent = statusCard
 
     local title = Instance.new("TextLabel")
     title.Size = UDim2.new(1, -120, 0, 16)
     title.Position = UDim2.new(0, 42, 0, 8)
     title.BackgroundTransparency = 1
     title.Font = Enum.Font.GothamBold
-    title.Text = "Auto TP Kado Jatuh Santa"
+    title.Text = "Auto Mancing"
     title.TextColor3 = Color3.fromRGB(240, 240, 250)
     title.TextSize = 11
     title.TextXAlignment = Enum.TextXAlignment.Left
@@ -8320,9 +6951,10 @@ local KadoSantaPage = (function()
     sub.Position = UDim2.new(0, 42, 0, 25)
     sub.BackgroundTransparency = 1
     sub.Font = Enum.Font.Gotham
-    sub.Text = "Terdeteksi: 0 | Diambil: 0"
+    sub.Text = "Tangkapan 0 | Waktu 00:00"
     sub.TextColor3 = Color3.fromRGB(140, 145, 165)
     sub.TextSize = 10
+    sub.TextTruncate = Enum.TextTruncate.AtEnd
     sub.TextXAlignment = Enum.TextXAlignment.Left
     sub.Parent = statusCard
 
@@ -8343,223 +6975,145 @@ local KadoSantaPage = (function()
     badgeText.TextSize = 9
     badgeText.Parent = badge
 
-    local function makeToggleCard(posY, labelTxt, defaultVal, onToggle)
-        local card = createModernCard(body, 40, posY)
+    -- Card status detail
+    local infoCard = createModernCard(page, 44, 54)
+
+    local statusLbl = Instance.new("TextLabel")
+    statusLbl.Size = UDim2.new(1, -20, 0, 18)
+    statusLbl.Position = UDim2.new(0, 10, 0, 5)
+    statusLbl.BackgroundTransparency = 1
+    statusLbl.Font = Enum.Font.GothamBold
+    statusLbl.Text = State.Status
+    statusLbl.TextColor3 = Color3.fromRGB(190, 195, 215)
+    statusLbl.TextSize = 10
+    statusLbl.TextTruncate = Enum.TextTruncate.AtEnd
+    statusLbl.TextXAlignment = Enum.TextXAlignment.Left
+    statusLbl.Parent = infoCard
+
+    local vecInfoLbl = Instance.new("TextLabel")
+    vecInfoLbl.Size = UDim2.new(1, -20, 0, 14)
+    vecInfoLbl.Position = UDim2.new(0, 10, 0, 24)
+    vecInfoLbl.BackgroundTransparency = 1
+    vecInfoLbl.Font = Enum.Font.Gotham
+    vecInfoLbl.Text = State.VectorInfo
+    vecInfoLbl.TextColor3 = Color3.fromRGB(110, 235, 160)
+    vecInfoLbl.TextSize = 9
+    vecInfoLbl.TextTruncate = Enum.TextTruncate.AtEnd
+    vecInfoLbl.TextXAlignment = Enum.TextXAlignment.Left
+    vecInfoLbl.Parent = infoCard
+
+    -- Card input: delay
+    local inputsCard = createModernCard(page, 90, 104)
+
+    local function makeInput(name, placeholder, defaultValue, labelText, posY)
         local lbl = Instance.new("TextLabel")
-        lbl.Size = UDim2.new(1, -90, 1, 0)
+        lbl.Size = UDim2.new(1, -24, 0, 12)
+        lbl.Position = UDim2.new(0, 12, 0, posY)
+        lbl.BackgroundTransparency = 1
+        lbl.Font = Enum.Font.GothamBold
+        lbl.Text = labelText
+        lbl.TextColor3 = Color3.fromRGB(99, 102, 241)
+        lbl.TextSize = 8
+        lbl.TextXAlignment = Enum.TextXAlignment.Left
+        lbl.Parent = inputsCard
+
+        local box = Instance.new("TextBox")
+        box.Name = name
+        box.Size = UDim2.new(1, -24, 0, 24)
+        box.Position = UDim2.new(0, 12, 0, posY + 14)
+        box.BackgroundColor3 = Color3.fromRGB(15, 16, 24)
+        box.BorderSizePixel = 0
+        box.TextColor3 = Color3.fromRGB(240, 240, 250)
+        box.Text = tostring(defaultValue)
+        box.PlaceholderText = placeholder
+        box.PlaceholderColor3 = Color3.fromRGB(100, 105, 125)
+        box.Font = Enum.Font.Gotham
+        box.TextSize = 10
+        box.ClearTextOnFocus = false
+        box.Parent = inputsCard
+        Instance.new("UICorner", box).CornerRadius = UDim.new(0, 5)
+        local bStroke = Instance.new("UIStroke", box)
+        bStroke.Color = Color3.fromRGB(42, 46, 66)
+        bStroke.Thickness = 1
+
+        table.insert(Connections, box.Focused:Connect(function()
+            TweenService:Create(bStroke, TWEEN_FAST, { Color = Color3.fromRGB(99, 102, 241) }):Play()
+        end))
+        table.insert(Connections, box.FocusLost:Connect(function()
+            TweenService:Create(bStroke, TWEEN_FAST, { Color = Color3.fromRGB(42, 46, 66) }):Play()
+        end))
+        return box
+    end
+
+    local PullInput = makeInput("MancingPullDelayInput", "Detik setelah sambar", Config.PullDelay, "DELAY TARIK (DETIK):", 4)
+    local LoopInput = makeInput("MancingLoopDelayInput", "Detik antar lempar", Config.LoopDelay, "DELAY ANTAR LEMPAR (DETIK):", 46)
+
+    table.insert(Connections, PullInput.FocusLost:Connect(function()
+        local n = tonumber(PullInput.Text)
+        if n then Config.PullDelay = math.clamp(n, 0, 10) end
+        PullInput.Text = tostring(Config.PullDelay)
+    end))
+    table.insert(Connections, LoopInput.FocusLost:Connect(function()
+        local n = tonumber(LoopInput.Text)
+        if n then Config.LoopDelay = math.clamp(n, 0, 30) end
+        LoopInput.Text = tostring(Config.LoopDelay)
+    end))
+
+    -- Card tombol pilihan (mode tarik & mode vector)
+    local function makeSwitchRow(posY, labelText, btnColor)
+        local card = createModernCard(page, 36, posY)
+        local lbl = Instance.new("TextLabel")
+        lbl.Size = UDim2.new(1, -170, 1, 0)
         lbl.Position = UDim2.new(0, 12, 0, 0)
         lbl.BackgroundTransparency = 1
         lbl.Font = Enum.Font.GothamBold
-        lbl.Text = labelTxt
+        lbl.Text = labelText
         lbl.TextColor3 = Color3.fromRGB(230, 230, 245)
         lbl.TextSize = 10
         lbl.TextXAlignment = Enum.TextXAlignment.Left
         lbl.Parent = card
 
         local btn = Instance.new("TextButton")
-        btn.Size = UDim2.new(0, 60, 0, 24)
-        btn.Position = UDim2.new(1, -72, 0.5, -12)
-        btn.BackgroundColor3 = defaultVal and Color3.fromRGB(16, 185, 129) or Color3.fromRGB(45, 48, 65)
+        btn.Size = UDim2.new(0, 154, 0, 24)
+        btn.Position = UDim2.new(1, -164, 0.5, -12)
+        btn.BackgroundColor3 = btnColor
         btn.BorderSizePixel = 0
         btn.Font = Enum.Font.GothamBold
-        btn.Text = defaultVal and "ON" or "OFF"
         btn.TextColor3 = Color3.fromRGB(255, 255, 255)
-        btn.TextSize = 10
+        btn.TextSize = 9
         btn.AutoButtonColor = false
         btn.Parent = card
         Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
-
-        table.insert(Connections, btn.Activated:Connect(function()
-            local newVal = onToggle()
-            btn.Text = newVal and "ON" or "OFF"
-            btn.BackgroundColor3 = newVal and Color3.fromRGB(16, 185, 129) or Color3.fromRGB(45, 48, 65)
-        end))
-        return card, btn
+        return btn
     end
 
-    makeToggleCard(54, "🔍 Scan Workspace (Kado_1 .. Kado_100)", Config.FallbackScan, function()
-        Config.FallbackScan = not Config.FallbackScan
-        return Config.FallbackScan
-    end)
+    local pullBtn = makeSwitchRow(200, "🎯 Mode Tarik:", Color3.fromRGB(99, 102, 241))
+    local vecBtn  = makeSwitchRow(242, "📍 Vector Lempar:", Color3.fromRGB(16, 185, 129))
 
-    makeToggleCard(100, "⚡ Auto Ambil / Trigger Prompt", Config.AutoPrompt, function()
-        Config.AutoPrompt = not Config.AutoPrompt
-        return Config.AutoPrompt
-    end)
+    local toggleBtn, toggleGrad = createHeroToggle(page, "ToggleMancingBtn", "▶  START AUTO MANCING", -44)
 
-    makeToggleCard(146, "⏳ Tunggu Kado Jatuh Dulu", Config.WaitLanding, function()
-        Config.WaitLanding = not Config.WaitLanding
-        return Config.WaitLanding
-    end)
-
-    makeToggleCard(192, "↩ Auto Balik ke Posisi Semula", Config.AutoReturn, function()
-        Config.AutoReturn = not Config.AutoReturn
-        if not Config.AutoReturn then State.ReturnCFrame = nil end
-        return Config.AutoReturn
-    end)
-
-    makeToggleCard(238, "🚜 Auto Naik Traktor Saat Ambil Kado", Config.AutoTraktor, function()
-        Config.AutoTraktor = not Config.AutoTraktor
-        return Config.AutoTraktor
-    end)
-
-    makeToggleCard(284, "🛡 Anti Gameplay Pause", Config.AntiPause, function()
-        Config.AntiPause = not Config.AntiPause
-        return Config.AntiPause
-    end)
-
-    -- Card Log Status
-    local logCard = createModernCard(body, 56, 330)
-    local logTitle = Instance.new("TextLabel")
-    logTitle.Size = UDim2.new(1, -24, 0, 14)
-    logTitle.Position = UDim2.new(0, 12, 0, 6)
-    logTitle.BackgroundTransparency = 1
-    logTitle.Font = Enum.Font.GothamBold
-    logTitle.Text = "STATUS DETEKSI KADO SANTA"
-    logTitle.TextColor3 = Color3.fromRGB(99, 102, 241)
-    logTitle.TextSize = 8.5
-    logTitle.TextXAlignment = Enum.TextXAlignment.Left
-    logTitle.Parent = logCard
-
-    local logDesc = Instance.new("TextLabel")
-    logDesc.Size = UDim2.new(1, -24, 0, 30)
-    logDesc.Position = UDim2.new(0, 12, 0, 22)
-    logDesc.BackgroundTransparency = 1
-    logDesc.Font = Enum.Font.Gotham
-    logDesc.Text = State.LastStatus
-    logDesc.TextColor3 = Color3.fromRGB(180, 185, 205)
-    logDesc.TextSize = 9
-    logDesc.TextWrapped = true
-    logDesc.TextXAlignment = Enum.TextXAlignment.Left
-    logDesc.TextYAlignment = Enum.TextYAlignment.Top
-    logDesc.Parent = logCard
-
-    -- ========================================================
-    -- SETTINGAN DELAY (tombol - / + atau ketik angka langsung)
-    -- ========================================================
-    local delayHeader = Instance.new("TextLabel")
-    delayHeader.Size = UDim2.new(1, -8, 0, 14)
-    delayHeader.Position = UDim2.new(0, 4, 0, 392)
-    delayHeader.BackgroundTransparency = 1
-    delayHeader.Font = Enum.Font.GothamBold
-    delayHeader.Text = "⏱  SETTINGAN DELAY (detik)"
-    delayHeader.TextColor3 = Color3.fromRGB(99, 102, 241)
-    delayHeader.TextSize = 9
-    delayHeader.TextXAlignment = Enum.TextXAlignment.Left
-    delayHeader.Parent = body
-
-    local delayDefaults = {}
-    local delayRefreshers = {}
-
-    local function makeDelayRow(posY, labelTxt, key, step, minV, maxV)
-        delayDefaults[key] = Config[key]
-        local card = createModernCard(body, 34, posY)
-
-        local lbl = Instance.new("TextLabel")
-        lbl.Size = UDim2.new(1, -130, 1, 0)
-        lbl.Position = UDim2.new(0, 12, 0, 0)
-        lbl.BackgroundTransparency = 1
-        lbl.Font = Enum.Font.GothamBold
-        lbl.Text = labelTxt
-        lbl.TextColor3 = Color3.fromRGB(230, 230, 245)
-        lbl.TextSize = 9.5
-        lbl.TextWrapped = true
-        lbl.TextXAlignment = Enum.TextXAlignment.Left
-        lbl.Parent = card
-
-        local function styleBtn(b)
-            b.BackgroundColor3 = Color3.fromRGB(45, 48, 65)
-            b.BorderSizePixel = 0
-            b.Font = Enum.Font.GothamBold
-            b.TextColor3 = Color3.fromRGB(255, 255, 255)
-            b.TextSize = 13
-            b.AutoButtonColor = true
-            Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
-        end
-
-        local minus = Instance.new("TextButton")
-        minus.Size = UDim2.new(0, 26, 0, 22)
-        minus.Position = UDim2.new(1, -116, 0.5, -11)
-        minus.Text = "–"
-        styleBtn(minus)
-        minus.Parent = card
-
-        local box = Instance.new("TextBox")
-        box.Size = UDim2.new(0, 50, 0, 22)
-        box.Position = UDim2.new(1, -88, 0.5, -11)
-        box.BackgroundColor3 = Color3.fromRGB(30, 33, 46)
-        box.BorderSizePixel = 0
-        box.Font = Enum.Font.GothamBold
-        box.TextColor3 = Color3.fromRGB(52, 211, 153)
-        box.TextSize = 10
-        box.ClearTextOnFocus = false
-        box.Text = string.format("%.2f", Config[key])
-        box.Parent = card
-        Instance.new("UICorner", box).CornerRadius = UDim.new(0, 6)
-
-        local plus = Instance.new("TextButton")
-        plus.Size = UDim2.new(0, 26, 0, 22)
-        plus.Position = UDim2.new(1, -34, 0.5, -11)
-        plus.Text = "+"
-        styleBtn(plus)
-        plus.Parent = card
-
-        local function setVal(v)
-            v = math.clamp(math.floor(v * 100 + 0.5) / 100, minV, maxV)
-            Config[key] = v
-            box.Text = string.format("%.2f", v)
-        end
-
-        table.insert(Connections, minus.Activated:Connect(function() setVal(Config[key] - step) end))
-        table.insert(Connections, plus.Activated:Connect(function() setVal(Config[key] + step) end))
-        table.insert(Connections, box.FocusLost:Connect(function()
-            local n = tonumber(box.Text)
-            if n then setVal(n) else box.Text = string.format("%.2f", Config[key]) end
-        end))
-        table.insert(delayRefreshers, function() box.Text = string.format("%.2f", Config[key]) end)
+    local function fmtTime()
+        local e = State.Running and math.floor(os.clock() - State.StartTime) or 0
+        return string.format("%02d:%02d", e // 60, e % 60)
     end
-
-    makeDelayRow(410, "Delay setelah TP ke kado",              "TpSettleDelay",        0.05, 0,    3)
-    makeDelayRow(448, "Delay tunggu kado diam / mendarat",     "LandStableTime",       0.05, 0.05, 3)
-    makeDelayRow(486, "Delay naik traktor lagi (setelah ambil)","BoardAfterTakenDelay", 0.1,  0,    5)
-    makeDelayRow(524, "Batas tunggu kado terambil",            "PickupWait",           0.5,  0.5,  15)
-    makeDelayRow(562, "Delay balik ke posisi awal (mode idle)","ReturnDelay",          0.25, 0,    10)
-    makeDelayRow(600, "Interval cek kado",                     "LoopInterval",         0.05, 0.05, 2)
-
-    local resetCard = createModernCard(body, 34, 638)
-    local resetBtn = Instance.new("TextButton")
-    resetBtn.Size = UDim2.new(1, -24, 0, 24)
-    resetBtn.Position = UDim2.new(0, 12, 0.5, -12)
-    resetBtn.BackgroundColor3 = Color3.fromRGB(45, 48, 65)
-    resetBtn.BorderSizePixel = 0
-    resetBtn.Font = Enum.Font.GothamBold
-    resetBtn.Text = "↺  Reset Semua Delay ke Default"
-    resetBtn.TextColor3 = Color3.fromRGB(230, 230, 245)
-    resetBtn.TextSize = 10
-    resetBtn.AutoButtonColor = true
-    resetBtn.Parent = resetCard
-    Instance.new("UICorner", resetBtn).CornerRadius = UDim.new(0, 6)
-    table.insert(Connections, resetBtn.Activated:Connect(function()
-        for k, v in pairs(delayDefaults) do Config[k] = v end
-        for _, f in ipairs(delayRefreshers) do f() end
-    end))
-
-    -- ruang kosong di akhir area scroll
-    local pad = Instance.new("Frame")
-    pad.Size = UDim2.new(1, 0, 0, 8)
-    pad.Position = UDim2.new(0, 0, 0, 680)
-    pad.BackgroundTransparency = 1
-    pad.Parent = body
-
-    local toggleBtn, toggleGrad = createHeroToggle(page, "ToggleKadoBtn", "▶  START AUTO TP KADO JATUH", -44)
 
     local function repaint()
+        local names = { tap = "👆 KETUK", remote = "📡 REMOTE", hybrid = "🔀 HYBRID" }
+        pullBtn.Text = names[Config.PullMode] or tostring(Config.PullMode)
+        vecBtn.Text = Config.AutoVector and "📍 OTOMATIS (posisi saya)" or "📌 MANUAL (LEMPAR_ARGS)"
+        vecBtn.BackgroundColor3 = Config.AutoVector and Color3.fromRGB(16, 185, 129) or Color3.fromRGB(217, 119, 6)
+
+        sub.Text = string.format("Tangkapan %d | Waktu %s", State.Catch, fmtTime())
+        statusLbl.Text = State.Status
+        vecInfoLbl.Text = State.VectorInfo
+        vecInfoLbl.TextColor3 = State.VectorOk and Color3.fromRGB(110, 235, 160) or Color3.fromRGB(255, 120, 120)
+
         if State.Running then
             toggleGrad.Color = ColorSequence.new({
                 ColorSequenceKeypoint.new(0, Color3.fromRGB(52, 211, 153)),
                 ColorSequenceKeypoint.new(1, Color3.fromRGB(16, 185, 129))
             })
-            toggleBtn.Text = "■  STOP AUTO TP KADO (RUNNING)"
+            toggleBtn.Text = "■  STOP AUTO MANCING (RUNNING)"
             badgeText.Text = "● ACTIVE"
             badgeText.TextColor3 = Color3.fromRGB(52, 211, 153)
             badge.BackgroundColor3 = Color3.fromRGB(20, 45, 35)
@@ -8568,29 +7122,54 @@ local KadoSantaPage = (function()
                 ColorSequenceKeypoint.new(0, Color3.fromRGB(244, 63, 94)),
                 ColorSequenceKeypoint.new(1, Color3.fromRGB(225, 29, 72))
             })
-            toggleBtn.Text = "▶  START AUTO TP KADO JATUH"
+            toggleBtn.Text = "▶  START AUTO MANCING"
             badgeText.Text = "● OFF"
             badgeText.TextColor3 = Color3.fromRGB(160, 165, 185)
             badge.BackgroundColor3 = Color3.fromRGB(30, 33, 46)
         end
     end
 
-    K.cb.update = function()
-        sub.Text = string.format("Terdeteksi: %d | Diambil: %d | Last: %s", State.DetectedCount, State.TakenCount, State.LastKado)
-        logDesc.Text = State.LastStatus
+    local function syncVector()
+        M.resetScan()
+        if Config.AutoVector then
+            M.setVectorInfo(true, "📍 Vector otomatis (posisi karakter)")
+        else
+            M.setVectorInfo(#Config.LEMPAR_ARGS > 0, "📌 Vector manual dari LEMPAR_ARGS")
+        end
         repaint()
     end
 
+    table.insert(Connections, pullBtn.Activated:Connect(function()
+        local nextMode = { tap = "remote", remote = "hybrid", hybrid = "tap" }
+        Config.PullMode = nextMode[Config.PullMode] or "hybrid"
+        repaint()
+    end))
+    table.insert(Connections, vecBtn.Activated:Connect(function()
+        Config.AutoVector = not Config.AutoVector
+        syncVector()
+    end))
+
+    M.cb.mancing = repaint
+    M.cb.vector = repaint
+
     table.insert(Connections, toggleBtn.Activated:Connect(function()
-        State.Running = not State.Running
         if State.Running then
-            K.startWorker()
+            M.stop()
         else
-            K.stopWorker()
+            M.start()
         end
         repaint()
     end))
 
+    -- Timer di kartu status
+    task.spawn(function()
+        while isScriptRunning do
+            if State.Running then repaint() end
+            task.wait(1)
+        end
+    end)
+
+    repaint()
     return page
 end)()
 
@@ -8635,6 +7214,10 @@ do
     local RunService = game:GetService("RunService")
     local frames, lastTick = 0, os.clock()
     table.insert(Connections, RunService.Heartbeat:Connect(function()
+        if not MainFrame.Visible then
+            frames, lastTick = 0, os.clock()
+            return
+        end
         frames += 1
         local now = os.clock()
         if now - lastTick < 0.5 then return end
@@ -8664,8 +7247,7 @@ local TAB_MAP = {
     Domba = { page = DombaPage, btn = createTabPill("🐑  DOMBA") },
     Blindbox = { page = BlindboxPage, btn = createTabPill("🎁  BLINDBOX") },
     Detect   = { page = DetectPage,   btn = createTabPill("🛡️  DETECT") },
-    Jam      = { page = JamAjaibPage, btn = createTabPill("⏰  JAM AJAIB") },
-    Kado     = { page = KadoSantaPage, btn = createTabPill("🎅  KADO") },
+    Mancing  = { page = MancingPage, btn = createTabPill("🎣  MANCING") },
 }
 
 -- Tab SEWA, AFK & DETECT disembunyikan dari UI (tombol toggle-nya dihapus).
@@ -8676,7 +7258,7 @@ local TAB_MAP = {
 for _, key in ipairs({ "Tenant", "Afk", "Detect" }) do
     TAB_MAP[key].btn.Visible = false
 end
-TabBar.CanvasSize = UDim2.new(0, 0, 0, 7 * 36 + 10) -- 10 tab - 3 tersembunyi = 7
+TabBar.CanvasSize = UDim2.new(0, 0, 0, 6 * 36 + 10) -- 9 tab - 3 tersembunyi = 6
 
 local function switchTab(tab)
     for name, entry in pairs(TAB_MAP) do
@@ -8712,8 +7294,7 @@ table.insert(Connections, TabTernakBtn.Activated:Connect(function() switchTab("T
 table.insert(Connections, TAB_MAP.Domba.btn.Activated:Connect(function() switchTab("Domba") end))
 table.insert(Connections, TAB_MAP.Blindbox.btn.Activated:Connect(function() switchTab("Blindbox") end))
 table.insert(Connections, TAB_MAP.Detect.btn.Activated:Connect(function() switchTab("Detect") end))
-table.insert(Connections, TAB_MAP.Jam.btn.Activated:Connect(function() switchTab("Jam") end))
-table.insert(Connections, TAB_MAP.Kado.btn.Activated:Connect(function() switchTab("Kado") end))
+table.insert(Connections, TAB_MAP.Mancing.btn.Activated:Connect(function() switchTab("Mancing") end))
 
 -- ========================================================
 -- LOGIC HANDLERS & ANIMATIONS
@@ -9016,8 +7597,7 @@ local function shutdown()
     safeStop(function() if GoatDungAuto and GoatDungAuto.stop then GoatDungAuto.stop() end end)
     safeStop(function() if TernakHub and TernakHub.stopAll then TernakHub.stopAll() end end)
     safeStop(function() if BlindboxHub and BlindboxHub.stopAll then BlindboxHub.stopAll() end end)
-    safeStop(function() if JamAjaibHub and JamAjaibHub.stopAll then JamAjaibHub.stopAll() end end)
-    safeStop(function() if KadoSantaHub and KadoSantaHub.stopAll then KadoSantaHub.stopAll() end end)
+    safeStop(function() if MancingHub and MancingHub.stopAll then MancingHub.stopAll() end end)
 
     for _, conn in ipairs(Connections) do
         if conn and conn.Disconnect then
