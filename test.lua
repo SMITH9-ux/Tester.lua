@@ -1,5 +1,4 @@
 
--- SERVICES
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -37,7 +36,10 @@ do
     table.insert(Connections, LocalPlayer.DescendantRemoving:Connect(function(d) PlayerValues[d] = nil end))
 end
 
-
+-- CACHE DESCENDANT WORKSPACE (RINGAN)
+-- Sebelumnya tiap scan memanggil Workspace:GetDescendants() yang membuat tabel ribuan objek
+-- setiap kali (berat + memicu lag GC). Sekarang daftar dibuat SEKALI saat pertama dipakai,
+-- lalu dijaga lewat event DescendantAdded/Removing. Tidak ada biaya sama sekali kalau tidak ada fitur yang scan.
 local getWorldDescendants = (function()
     local list, index, count = nil, {}, 0
 
@@ -264,7 +266,16 @@ local function parseKosanID(idString)
 end
 CleanState.KosanOwner, CleanState.RoomNumber = parseKosanID(CleanState.CurrentKosanID)
 
-
+-- ========================================================
+-- AUTO-DETECT KOSAN SENDIRI (berdasarkan UserId, tanpa input manual)
+-- ========================================================
+-- Mencari model/folder kosan di Workspace yang ID atau attribute-nya cocok
+-- dengan UserId milik kita sendiri (format umum game ini: "UserID_RoomID",
+-- contoh "8833771934_19"), lalu mengisi CleanState otomatis.
+-- CATATAN: ini pencarian berdasarkan pola nama/attribute yang sudah dipakai
+-- di bagian lain script (lihat extractKosanId & isOwnedByMe). Kalau struktur
+-- kosan di game berbeda dari dugaan, hasilnya bisa tidak ketemu — di situasi
+-- itu silakan isi manual seperti biasa lewat kotak ID KOSAN.
 local function autoDetectOwnKosan()
     local myId = tostring(LocalPlayer.UserId)
     local myName = string.lower(LocalPlayer.Name)
@@ -1561,8 +1572,8 @@ local TenantPrice = (function()
         local t = type(v)
         if t == "number" then
             if keyed and v >= 1000 then return v end
-            -- fallback: angka polos 1 jt - 2 miliar tanpa nama field (hanya dipakai bila tidak ada yang lain)
-            if loose and v >= 1000000 and v <= 2000000000 then return v end
+            -- fallback: angka polos 1 jt - 500 jt tanpa nama field (timestamp/UserId sengaja di luar batas) (hanya dipakai bila tidak ada yang lain)
+            if loose and v >= 1000000 and v <= 500000000 then return v end
         elseif t == "string" then
             return parsePrice(v, keyed)
         elseif t == "table" and depth < 4 then
@@ -1634,8 +1645,12 @@ local TenantPrice = (function()
     end
 
     local function isAcceptText(t)
-        return (string.find(t, "^terima") ~= nil or string.find(t, "^accept") ~= nil)
-            and string.find(t, "tolak", 1, true) == nil
+        if #t > 30 then return false end -- label panjang = kalimat biasa, bukan tombol
+        if string.find(t, "tolak", 1, true) or string.find(t, "kasih", 1, true)
+            or string.find(t, "reject", 1, true) or string.find(t, "decline", 1, true) then
+            return false
+        end
+        return string.find(t, "terima", 1, true) ~= nil or string.find(t, "accept", 1, true) ~= nil
     end
 
     -- Popup UI: cari tombol "Terima" yang tampil, lalu ambil label harga di sekitarnya
@@ -1661,7 +1676,8 @@ local TenantPrice = (function()
                     local p = parsePrice(d.Text, false)
                     if p and p >= 1000 then
                         first = first or p
-                        if not hinted and (keyIsPrice(d.Name) or (d.Parent and keyIsPrice(d.Parent.Name))) then
+                        if not hinted and (keyIsPrice(d.Name) or (d.Parent and keyIsPrice(d.Parent.Name))
+                            or keyIsPrice(string.lower(d.Text))) then
                             hinted = p
                         end
                     end
@@ -1674,7 +1690,7 @@ local TenantPrice = (function()
     end
 
     local function getOfferPrice()
-        if offer and os.clock() - offer.at < 15 then
+        if offer and os.clock() - offer.at < 6 then
             return offer.price, offer.src
         end
         offer = nil
@@ -1729,10 +1745,25 @@ local TenantPrice = (function()
         print("======== kirim output ini ke pembuat script ========")
     end
 
+    local rejectPrice, rejectStreak = nil, 0
+
     -- return: ikut Respond? , jawaban (true = terima, false = tolak)
+    -- Aturan:
+    --  * Ada 2 sumber harga: popup di layar (UI) dan event server. Bila SALAH SATU masuk rentang -> TERIMA.
+    --  * TOLAK hanya bila semua sumber di luar rentang DAN harga yang sama terbaca 2x berturut-turut
+    --    (mencegah menolak penyewa bagus gara-gara salah baca / event basi).
     local function decide()
-        local price, src = getOfferPrice()
-        if not price then
+        local evPrice, evSrc
+        if offer and os.clock() - offer.at < 6 then
+            evPrice, evSrc = offer.price, offer.src
+        else
+            offer = nil
+        end
+        local uiPrice = readUI()
+        if uiPrice then seenAny = true end
+
+        if not evPrice and not uiPrice then
+            rejectPrice, rejectStreak = nil, 0
             TenantState.PriceStatus = "⏳ Menunggu tawaran / harga belum terbaca"
             if not seenAny and os.clock() - runStart > 25 and os.clock() - lastDump > 90 then
                 task.spawn(dump)
@@ -1741,28 +1772,57 @@ local TenantPrice = (function()
             return false
         end
 
-        TenantState.LastPrice = price
         local tol = TenantConfig.PriceTolerance or 0
-        if price >= TenantConfig.MinPrice - tol and price <= TenantConfig.MaxPrice + tol then
-            TenantState.PriceStatus = "✅ " .. fmt(price) .. " → diterima (" .. tostring(src) .. ")"
+        local function inRange(p)
+            return p ~= nil and p >= TenantConfig.MinPrice - tol and p <= TenantConfig.MaxPrice + tol
+        end
+
+        local price, src
+        if inRange(uiPrice) then
+            price, src = uiPrice, "ui"
+        elseif inRange(evPrice) then
+            price, src = evPrice, evSrc
+        else
+            price, src = (uiPrice or evPrice), (uiPrice and "ui" or evSrc)
+        end
+
+        TenantState.LastPrice = price
+        local note = ""
+        if uiPrice and evPrice and math.abs(uiPrice - evPrice) > 1000 then
+            note = " [UI " .. fmt(uiPrice) .. " / event " .. fmt(evPrice) .. "]"
+        end
+
+        if inRange(price) then
+            rejectPrice, rejectStreak = nil, 0
+            TenantState.PriceStatus = "✅ " .. fmt(price) .. " → diterima (" .. tostring(src) .. ")" .. note
             onTenantUpdate()
             return true, true
         end
 
         if TenantConfig.RejectOutOfRange then
-            TenantState.PriceStatus = "❌ " .. fmt(price) .. " di luar rentang → ditolak"
+            if rejectPrice and math.abs(rejectPrice - price) <= 1000 then
+                rejectStreak += 1
+            else
+                rejectPrice, rejectStreak = price, 1
+            end
+            if rejectStreak >= 2 then
+                TenantState.PriceStatus = "❌ " .. fmt(price) .. " di luar rentang → ditolak" .. note
+                onTenantUpdate()
+                return true, false
+            end
+            TenantState.PriceStatus = "🔎 " .. fmt(price) .. " di luar rentang, mengonfirmasi..." .. note
             onTenantUpdate()
-            return true, false
+            return false
         end
 
-        TenantState.PriceStatus = "⏭ " .. fmt(price) .. " di luar rentang → dilewati"
+        TenantState.PriceStatus = "⏭ " .. fmt(price) .. " di luar rentang → dilewati" .. note
         onTenantUpdate()
         return false
     end
 
     return {
         decide = decide,
-        consume = function() offer = nil end,
+        consume = function() offer = nil; rejectPrice, rejectStreak = nil, 0 end,
         reset = function() runStart = os.clock() end,
         fmt = fmt,
         dump = dump,
