@@ -1342,7 +1342,11 @@ local TenantConfig = {
     MinPrice = 40000000,          -- minimal 40 juta
     MaxPrice = 70000000,          -- maksimal 70 juta
     PriceTolerance = 1000,        -- toleransi pembulatan harga (rupiah)
-    RejectOutOfRange = true       -- true = tolak yang di luar rentang, false = hanya dilewati
+    RejectOutOfRange = true,      -- true = tolak yang di luar rentang, false = hanya dilewati
+    OfferTTL = 10,                -- detik: tawaran dari event server dianggap masih berlaku
+    AcceptIfUnknown = false,      -- true = terima juga bila harga tidak terbaca (MELEWATI filter harga)
+    UnknownWaitSec = 4,           -- detik menunggu harga terbaca sebelum AcceptIfUnknown berlaku
+    NotifyResult = true           -- true = tampilkan notif saat penyewa DITERIMA / DITOLAK
 }
 
 local TenantState = {
@@ -1678,29 +1682,41 @@ local TenantPrice = (function()
         return string.find(t, "terima", 1, true) ~= nil or string.find(t, "accept", 1, true) ~= nil
     end
 
+    local function findAcceptButton()
+        for d in pairs(GuiTexts) do
+            if (d:IsA("TextButton") or d:IsA("TextLabel")) and isAcceptText(string.lower(d.Text))
+                and not (ownGui and d:IsDescendantOf(ownGui)) and isVisible(d) then
+                return d
+            end
+        end
+        return nil
+    end
+
+    local function centerOf(g)
+        local p, s = g.AbsolutePosition, g.AbsoluteSize
+        return p.X + s.X / 2, p.Y + s.Y / 2
+    end
+
     -- Popup UI: cari tombol "Terima" yang tampil, lalu ambil label harga di sekitarnya
     local function readUI()
         local pg = LocalPlayer:FindFirstChild("PlayerGui")
         if not pg then return nil end
-        local acceptBtn = nil
-        for d in pairs(GuiTexts) do
-            if (d:IsA("TextButton") or d:IsA("TextLabel")) and isAcceptText(string.lower(d.Text))
-                and not (ownGui and d:IsDescendantOf(ownGui)) and isVisible(d) then
-                acceptBtn = d
-                break
-            end
-        end
+        local acceptBtn = findAcceptButton()
         if not acceptBtn then return nil end
         local cur = acceptBtn
         for _ = 1, 5 do
             cur = cur.Parent
             if not cur or cur:IsA("ScreenGui") then break end
-            local first, hinted = nil, nil
+            local nearest, nearestDist, hinted = nil, math.huge, nil
+            local bx, by = centerOf(acceptBtn)
             for _, d in ipairs(cur:GetDescendants()) do
                 if d:IsA("TextLabel") and d ~= acceptBtn and isVisible(d) then
                     local p = parsePrice(d.Text, false)
                     if p and p >= 1000 then
-                        first = first or p
+                        -- harga yang paling dekat secara posisi di layar dengan tombol Terima
+                        local x, y = centerOf(d)
+                        local dist = math.abs(x - bx) + math.abs(y - by)
+                        if dist < nearestDist then nearest, nearestDist = p, dist end
                         if not hinted and (keyIsPrice(d.Name) or (d.Parent and keyIsPrice(d.Parent.Name))
                             or keyIsPrice(string.lower(d.Text))) then
                             hinted = p
@@ -1708,14 +1724,14 @@ local TenantPrice = (function()
                     end
                 end
             end
-            -- level terdekat yang punya harga menang; di dalamnya utamakan label bernama harga/sewa/price
-            if hinted or first then return hinted or first end
+            -- level terdekat yang punya harga menang; utamakan label bernama harga/sewa/price, lalu yang terdekat
+            if hinted or nearest then return hinted or nearest end
         end
         return nil
     end
 
     local function getOfferPrice()
-        if offer and os.clock() - offer.at < 6 then
+        if offer and os.clock() - offer.at < (TenantConfig.OfferTTL or 10) then
             return offer.price, offer.src
         end
         offer = nil
@@ -1771,6 +1787,7 @@ local TenantPrice = (function()
     end
 
     local rejectPrice, rejectStreak = nil, 0
+    local unknownSince = nil
 
     -- return: ikut Respond? , jawaban (true = terima, false = tolak)
     -- Aturan:
@@ -1779,7 +1796,7 @@ local TenantPrice = (function()
     --    (mencegah menolak penyewa bagus gara-gara salah baca / event basi).
     local function decide()
         local evPrice, evSrc
-        if offer and os.clock() - offer.at < 6 then
+        if offer and os.clock() - offer.at < (TenantConfig.OfferTTL or 10) then
             evPrice, evSrc = offer.price, offer.src
         else
             offer = nil
@@ -1793,9 +1810,21 @@ local TenantPrice = (function()
             if not seenAny and os.clock() - runStart > 25 and os.clock() - lastDump > 90 then
                 task.spawn(dump)
             end
+            if TenantConfig.AcceptIfUnknown and findAcceptButton() then
+                unknownSince = unknownSince or os.clock()
+                if os.clock() - unknownSince >= (TenantConfig.UnknownWaitSec or 4) then
+                    TenantState.PriceStatus = "⚠️ harga tidak terbaca → diterima (AcceptIfUnknown)"
+                    TenantState.LastPrice = nil
+                    onTenantUpdate()
+                    return true, true
+                end
+            else
+                unknownSince = nil
+            end
             onTenantUpdate()
             return false
         end
+        unknownSince = nil
 
         local tol = TenantConfig.PriceTolerance or 0
         local function inRange(p)
@@ -1856,6 +1885,19 @@ local TenantPrice = (function()
     }
 end)()
 
+-- Notifikasi hasil keputusan penyewa (bawaan Roblox, tampil di layar)
+local function notifyTenant(accepted, price)
+    if not TenantConfig.NotifyResult then return end
+    local priceText = price and TenantPrice.fmt(price) or "tidak terbaca"
+    pcall(function()
+        game:GetService("StarterGui"):SetCore("SendNotification", {
+            Title = accepted and "✅ Penyewa DITERIMA" or "❌ Penyewa DITOLAK",
+            Text = "Harga: " .. priceText,
+            Duration = 4,
+        })
+    end)
+end
+
 local function startTenantWorker()
     if tenantThread then return end
     TenantPrice.reset()
@@ -1877,6 +1919,7 @@ local function startTenantWorker()
                             TenantState.AcceptCount += 1
                         end
                         if TenantConfig.PriceFilter and result ~= false then TenantPrice.consume() end
+                        notifyTenant(answer == true, TenantState.LastPrice)
                         onTenantUpdate()
                     else
                         warn("[AutoAccPenyewa Error]:", result)
