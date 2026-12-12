@@ -1,4 +1,18 @@
-
+--[[
+    ╔═══════════════════════════════════════════════════════════════╗
+    ║                 ⚡ INDO-KOST ULTRA HUB v2.5 ⚡                 ║
+    ║                    👑 SMITH GANTENG 👑                        ║
+    ║       Modern Cyber Dark Edition - All-In-One Automation       ║
+    ║  - Auto Plant: Multi-Plot Selection + Auto TP ke Plot         ║
+    ║  - Auto Clean: Remote Signal + Auto Prompt + TP Jarak Jauh    ║
+    ║  - Anti-AFK: Cegah Kick Idle 20 Menit (Tombol Terpisah)       ║
+    ║  - Alur Clean: Bersih > Tunggu Sampah > Ambil > Buang         ║
+    ║  - Anti-Detect: Jitter TP + Random Delay + Rate Limit         ║
+    ║  - Kompatibel multi-executor (fallback otomatis)              ║
+    ║  - Auto Acc Penyewa + Spin Gratis saat 10 Penyewa (Terpisah)  ║
+    ║  - High-End Glassmorphism UI with UIGradient & Micro-Tweens   ║
+    ╚═══════════════════════════════════════════════════════════════╝
+--]]
 
 -- SERVICES
 local Players = game:GetService("Players")
@@ -1086,26 +1100,6 @@ end
 -- ========================================================
 local isPlantRunning = false
 
--- Posisi plot yang berhasil ditanam (dipakai Auto Siram). Key = "x,y,z"
-local PlantedPlots = {}
-local PlantedOrder = {}
-local function recordPlantedPlot(pos)
-    local key = string.format("%.1f,%.1f,%.1f", pos.X, pos.Y, pos.Z)
-    if not PlantedPlots[key] then
-        table.insert(PlantedOrder, key)
-    end
-    PlantedPlots[key] = { pos = pos, fails = 0 }
-end
-local function forgetPlantedPlot(key)
-    PlantedPlots[key] = nil
-    for i, k in ipairs(PlantedOrder) do
-        if k == key then
-            table.remove(PlantedOrder, i)
-            break
-        end
-    end
-end
-local plantThread = nil
 
 local function executePlantCycle()
     local activePlots = getActivePlots()
@@ -1154,13 +1148,11 @@ local function executePlantCycle()
         end
 
         if tanamRF then
-            local plantSuccess, plantRes = pcall(function()
+            local plantSuccess, plantErr = pcall(function()
                 return tanamRF:InvokeServer(PlantConfig.CROP_NAME, plotPos)
             end)
             if not plantSuccess then
-                warn(string.format("[AutoFarm Error]: Plot #%d gagal: %s", index, tostring(plantRes)))
-            elseif plantRes ~= false then
-                recordPlantedPlot(plotPos)
+                warn(string.format("[AutoFarm Error]: Plot #%d gagal: %s", index, tostring(plantErr)))
             end
         end
 
@@ -5455,39 +5447,17 @@ local function startSiram()
     SiramState.Thread = task.spawn(function()
         local lastDetect = -999
         while SiramState.Running and isScriptRunning do
-            -- Mode utama: siram ke posisi (vector) setiap plot yang sudah ditanam
-            local targets = {}
-            for _, key in ipairs(PlantedOrder) do
-                local rec = PlantedPlots[key]
-                if rec then table.insert(targets, { key = key, rec = rec }) end
-            end
-
-            if #targets > 0 then
-                for _, t in ipairs(targets) do
-                    if not (SiramState.Running and isScriptRunning) then break end
-                    local ok, info = siramInvoke(t.rec.pos)
-                    if ok then
-                        t.rec.fails = 0
-                        SiramState.Ok += 1
-                        setSiramLabel(string.format("✅ %d plot | tumbuh=%s | sukses %d", #targets, tostring(info), SiramState.Ok))
-                    else
-                        t.rec.fails += 1
-                        setSiramLabel(string.format("⚠ plot %s | %s (%d/5)", t.key, tostring(info), t.rec.fails))
-                        if t.rec.fails >= 5 then forgetPlantedPlot(t.key) end
-                    end
-                    task.wait(0.1)
-                end
-            elseif not SiramState.Id then
-                -- Cadangan: belum ada plot tertanam, coba ID bibit dari nama objek
+            if not SiramState.Id then
+                -- deteksi ulang maksimal tiap 30 detik (scan Workspace cukup berat)
                 if os.clock() - lastDetect < 30 then
-                    setSiramLabel("⏳ Menunggu plot ditanam")
+                    setSiramLabel("⏳ ID bibit belum ketemu, cek ulang nanti")
                     task.wait(1)
                 else
                     lastDetect = os.clock()
                     setSiramLabel("🔎 Mendeteksi ID bibit...")
                     SiramState.Id = detectBibitId()
                     if not SiramState.Id then
-                        setSiramLabel("❌ Belum ada plot tertanam")
+                        setSiramLabel("❌ ID bibit tidak ketemu")
                     end
                 end
             else
@@ -5500,12 +5470,11 @@ local function startSiram()
                     SiramState.Fail += 1
                     setSiramLabel(string.format("⚠ %s | %s (%d/5)", SiramState.Id, tostring(info), SiramState.Fail))
                     if SiramState.Fail >= 5 then
-                        SiramState.Id = nil
+                        SiramState.Id = nil -- ID mungkin berubah, deteksi ulang
                         SiramState.Fail = 0
                     end
                 end
             end
-
             local wait = SiramState.Interval
             if AntiDetect and AntiDetect.cfg.Enabled then wait = AntiDetect.jitterDelay(wait) end
             task.wait(wait)
