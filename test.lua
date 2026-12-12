@@ -1939,45 +1939,50 @@ local function notifyTenant(accepted, price)
 end
 
 local function startTenantWorker()
-    if tenantThread then return end
+    if tenantThread and coroutine.status(tenantThread) ~= "dead" then return end
     TenantPrice.reset()
     tenantThread = task.spawn(function()
         while TenantState.Running and isScriptRunning do
-            local rf = getTenantRemote()
-            if rf then
-                local doRespond, answer = true, true
-                if TenantConfig.PriceFilter then
-                    doRespond, answer = TenantPrice.decide()
-                end
-                if doRespond then
-                    -- ada tawaran penyewa sungguhan di layar/event? (server bisa membalas true tanpa penyewa)
-                    local offerSeen = TenantPrice.hasOffer()
-                    local ok, result = pcall(function()
-                        return rf:InvokeServer(answer) -- true = terima penyewa, false = tolak
-                    end)
-                    if ok then
-                        TenantState.CallCount += 1
-                        if result == true and answer and offerSeen then
-                            TenantState.AcceptCount += 1
-                            addTenantHistory(TenantState.LastPrice)
-                        end
-                        if TenantConfig.PriceFilter and result ~= false then TenantPrice.consume() end
-                        -- notif hanya saat keputusan benar-benar terjadi:
-                        -- DITERIMA = server membalas true; DITOLAK = jawaban false yang dibalas server
-                        if not offerSeen then
-                            -- tidak ada penyewa: jangan notif / catat
-                        elseif answer == true and result == true then
-                            notifyTenant(true, TenantState.LastPrice)
-                        elseif answer == false and result ~= nil then
-                            notifyTenant(false, TenantState.LastPrice)
-                        end
-                        onTenantUpdate()
-                    else
-                        warn("[AutoAccPenyewa Error]:", result)
+            local okLoop, errLoop = pcall(function()
+                local rf = getTenantRemote()
+                if rf then
+                    local doRespond, answer = true, true
+                    if TenantConfig.PriceFilter then
+                        doRespond, answer = TenantPrice.decide()
                     end
+                    if doRespond then
+                        -- ada tawaran penyewa sungguhan di layar/event? (server bisa membalas true tanpa penyewa)
+                        local offerSeen = TenantPrice.hasOffer()
+                        local ok, result = pcall(function()
+                            return rf:InvokeServer(answer) -- true = terima penyewa, false = tolak
+                        end)
+                        if ok then
+                            TenantState.CallCount += 1
+                            if result == true and answer and offerSeen then
+                                TenantState.AcceptCount += 1
+                                addTenantHistory(TenantState.LastPrice)
+                            end
+                            if TenantConfig.PriceFilter and result ~= false then TenantPrice.consume() end
+                            -- notif hanya saat keputusan benar-benar terjadi:
+                            -- DITERIMA = server membalas true; DITOLAK = jawaban false yang dibalas server
+                            if not offerSeen then
+                                -- tidak ada penyewa: jangan notif / catat
+                            elseif answer == true and result == true then
+                                notifyTenant(true, TenantState.LastPrice)
+                            elseif answer == false and result ~= nil then
+                                notifyTenant(false, TenantState.LastPrice)
+                            end
+                            onTenantUpdate()
+                        else
+                            warn("[AutoAccPenyewa Error]:", result)
+                        end
+                    end
+                else
+                    warn("[AutoAccPenyewa]: Remote PenyewaService.Respond tidak ditemukan")
                 end
-            else
-                warn("[AutoAccPenyewa]: Remote PenyewaService.Respond tidak ditemukan")
+            end)
+            if not okLoop then
+                warn("[AutoAccPenyewa] error (worker tetap jalan):", errLoop)
             end
             task.wait(TenantConfig.Interval)
         end
@@ -1992,6 +1997,17 @@ local function stopTenantWorker()
         tenantThread = nil
     end
 end
+
+-- Penjaga: kalau worker mati padahal masih ON (mis. terganggu saat script/fitur lain aktif), nyalakan lagi
+task.spawn(function()
+    while isScriptRunning do
+        task.wait(3)
+        if TenantState.Running and (not tenantThread or coroutine.status(tenantThread) == "dead") then
+            tenantThread = nil
+            startTenantWorker()
+        end
+    end
+end)
 
 -- ========================================================
 -- ANTI-AFK (CEGAH KICK IDLE 20 MENIT)
