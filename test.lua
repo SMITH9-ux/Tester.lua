@@ -1346,7 +1346,9 @@ local TenantConfig = {
     OfferTTL = 10,                -- detik: tawaran dari event server dianggap masih berlaku
     AcceptIfUnknown = false,      -- true = terima juga bila harga tidak terbaca (MELEWATI filter harga)
     UnknownWaitSec = 4,           -- detik menunggu harga terbaca sebelum AcceptIfUnknown berlaku
-    NotifyResult = true           -- true = tampilkan notif saat penyewa DITERIMA / DITOLAK
+    NotifyResult = true,          -- true = tampilkan notif saat penyewa DITERIMA / DITOLAK
+    -- GUI yang namanya mengandung kata ini TIDAK dianggap tawaran penyewa (mis. tablet)
+    IgnoreGuiNames = { "tablet" }
 }
 
 local TenantState = {
@@ -1682,10 +1684,23 @@ local TenantPrice = (function()
         return string.find(t, "terima", 1, true) ~= nil or string.find(t, "accept", 1, true) ~= nil
     end
 
+    local function inIgnoredGui(obj)
+        local cur = obj
+        while cur and cur ~= game do
+            local n = string.lower(cur.Name)
+            for _, kw in ipairs(TenantConfig.IgnoreGuiNames or {}) do
+                if string.find(n, string.lower(kw), 1, true) then return true end
+            end
+            cur = cur.Parent
+        end
+        return false
+    end
+
     local function findAcceptButton()
         for d in pairs(GuiTexts) do
             if (d:IsA("TextButton") or d:IsA("TextLabel")) and isAcceptText(string.lower(d.Text))
-                and not (ownGui and d:IsDescendantOf(ownGui)) and isVisible(d) then
+                and not (ownGui and d:IsDescendantOf(ownGui)) and isVisible(d)
+                and not inIgnoredGui(d) then
                 return d
             end
         end
@@ -1877,6 +1892,10 @@ local TenantPrice = (function()
     return {
         decide = decide,
         consume = function() offer = nil; rejectPrice, rejectStreak = nil, 0 end,
+        hasOffer = function()
+            if offer and os.clock() - offer.at < (TenantConfig.OfferTTL or 10) then return true end
+            return findAcceptButton() ~= nil
+        end,
         reset = function() runStart = os.clock() end,
         fmt = fmt,
         dump = dump,
@@ -1931,19 +1950,23 @@ local function startTenantWorker()
                     doRespond, answer = TenantPrice.decide()
                 end
                 if doRespond then
+                    -- ada tawaran penyewa sungguhan di layar/event? (server bisa membalas true tanpa penyewa)
+                    local offerSeen = TenantPrice.hasOffer()
                     local ok, result = pcall(function()
                         return rf:InvokeServer(answer) -- true = terima penyewa, false = tolak
                     end)
                     if ok then
                         TenantState.CallCount += 1
-                        if result == true and answer then
+                        if result == true and answer and offerSeen then
                             TenantState.AcceptCount += 1
                             addTenantHistory(TenantState.LastPrice)
                         end
                         if TenantConfig.PriceFilter and result ~= false then TenantPrice.consume() end
                         -- notif hanya saat keputusan benar-benar terjadi:
                         -- DITERIMA = server membalas true; DITOLAK = jawaban false yang dibalas server
-                        if answer == true and result == true then
+                        if not offerSeen then
+                            -- tidak ada penyewa: jangan notif / catat
+                        elseif answer == true and result == true then
                             notifyTenant(true, TenantState.LastPrice)
                         elseif answer == false and result ~= nil then
                             notifyTenant(false, TenantState.LastPrice)
