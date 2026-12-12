@@ -1885,6 +1885,21 @@ local TenantPrice = (function()
     }
 end)()
 
+-- RIWAYAT PENYEWA DITERIMA (di memori, hilang saat script di-reload)
+local TenantHistory = {}
+local onTenantHistoryChange = function() end -- diisi oleh GUI
+
+local function addTenantHistory(price)
+    local okT, t = pcall(function() return os.date("%H:%M:%S") end)
+    TenantHistory[#TenantHistory + 1] = { time = okT and t or "--:--:--", price = price }
+    onTenantHistoryChange()
+end
+
+local function clearTenantHistory()
+    table.clear(TenantHistory)
+    onTenantHistoryChange()
+end
+
 -- Notifikasi hasil keputusan penyewa (bawaan Roblox, tampil di layar)
 local function notifyTenant(accepted, price)
     if not TenantConfig.NotifyResult then return end
@@ -1917,6 +1932,7 @@ local function startTenantWorker()
                         TenantState.CallCount += 1
                         if result == true and answer then
                             TenantState.AcceptCount += 1
+                            addTenantHistory(TenantState.LastPrice)
                         end
                         if TenantConfig.PriceFilter and result ~= false then TenantPrice.consume() end
                         notifyTenant(answer == true, TenantState.LastPrice)
@@ -8271,6 +8287,125 @@ end
 -- -- ========================================================
 -- TAB SWITCHING ANIMATION
 -- ========================================================
+-- ========================================================
+-- TAB: HISTORY PENYEWA (penyewa yang DITERIMA + tombol CLEAR)
+-- ========================================================
+local HistoryPage = (function()
+    local page = Instance.new("Frame")
+    page.Name = "HistoryPage"
+    page.Size = UDim2.new(1, 0, 1, 0)
+    page.BackgroundTransparency = 1
+    page.Visible = false
+    page.Parent = ContentFrame
+
+    local headCard = createModernCard(page, 48, 0)
+
+    local icon = Instance.new("TextLabel")
+    icon.Size = UDim2.new(0, 24, 0, 24)
+    icon.Position = UDim2.new(0, 12, 0.5, -12)
+    icon.BackgroundTransparency = 1
+    icon.Font = Enum.Font.GothamBold
+    icon.Text = "📜"
+    icon.TextSize = 16
+    icon.Parent = headCard
+
+    local title = Instance.new("TextLabel")
+    title.Size = UDim2.new(1, -150, 0, 16)
+    title.Position = UDim2.new(0, 42, 0, 8)
+    title.BackgroundTransparency = 1
+    title.Font = Enum.Font.GothamBold
+    title.Text = "Riwayat Penyewa Diterima"
+    title.TextColor3 = Color3.fromRGB(240, 240, 250)
+    title.TextSize = 11
+    title.TextXAlignment = Enum.TextXAlignment.Left
+    title.Parent = headCard
+
+    local sub = Instance.new("TextLabel")
+    sub.Size = UDim2.new(1, -150, 0, 14)
+    sub.Position = UDim2.new(0, 42, 0, 25)
+    sub.BackgroundTransparency = 1
+    sub.Font = Enum.Font.Gotham
+    sub.Text = "Total 0 penyewa"
+    sub.TextColor3 = Color3.fromRGB(140, 145, 165)
+    sub.TextSize = 10
+    sub.TextXAlignment = Enum.TextXAlignment.Left
+    sub.Parent = headCard
+
+    local clearBtn = Instance.new("TextButton")
+    clearBtn.Name = "ClearTenantHistoryBtn"
+    clearBtn.Size = UDim2.new(0, 96, 0, 26)
+    clearBtn.Position = UDim2.new(1, -106, 0.5, -13)
+    clearBtn.BackgroundColor3 = Color3.fromRGB(225, 29, 72)
+    clearBtn.BorderSizePixel = 0
+    clearBtn.Font = Enum.Font.GothamBold
+    clearBtn.Text = "🗑 CLEAR"
+    clearBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+    clearBtn.TextSize = 9.5
+    clearBtn.AutoButtonColor = false
+    clearBtn.Parent = headCard
+    Instance.new("UICorner", clearBtn).CornerRadius = UDim.new(0, 6)
+
+    local listCard = createModernCard(page, 326, 54)
+
+    local scroll = Instance.new("ScrollingFrame")
+    scroll.Name = "TenantHistoryList"
+    scroll.Size = UDim2.new(1, -16, 1, -12)
+    scroll.Position = UDim2.new(0, 8, 0, 6)
+    scroll.BackgroundTransparency = 1
+    scroll.BorderSizePixel = 0
+    scroll.ScrollBarThickness = 3
+    scroll.CanvasSize = UDim2.new(0, 0, 0, 0)
+    scroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
+    scroll.Parent = listCard
+
+    local layout = Instance.new("UIListLayout")
+    layout.Padding = UDim.new(0, 4)
+    layout.SortOrder = Enum.SortOrder.LayoutOrder
+    layout.Parent = scroll
+
+    local function makeRow(text, order, color)
+        local row = Instance.new("TextLabel")
+        row.Size = UDim2.new(1, -6, 0, 22)
+        row.LayoutOrder = order
+        row.BackgroundColor3 = Color3.fromRGB(30, 33, 46)
+        row.BorderSizePixel = 0
+        row.Font = Enum.Font.Gotham
+        row.Text = "  " .. text
+        row.TextColor3 = color
+        row.TextSize = 10
+        row.TextXAlignment = Enum.TextXAlignment.Left
+        row.Parent = scroll
+        Instance.new("UICorner", row).CornerRadius = UDim.new(0, 5)
+    end
+
+    local function renderHistory()
+        for _, c in ipairs(scroll:GetChildren()) do
+            if c:IsA("TextLabel") then c:Destroy() end
+        end
+        sub.Text = string.format("Total %d penyewa", #TenantHistory)
+        if #TenantHistory == 0 then
+            makeRow("Belum ada penyewa yang diterima", 1, Color3.fromRGB(140, 145, 165))
+            return
+        end
+        -- terbaru di atas
+        for i = #TenantHistory, 1, -1 do
+            local h = TenantHistory[i]
+            local priceText = h.price and TenantPrice.fmt(h.price) or "harga tidak terbaca"
+            makeRow(string.format("#%d   %s   •   %s", i, h.time, priceText),
+                #TenantHistory - i + 1, Color3.fromRGB(52, 211, 153))
+        end
+    end
+
+    table.insert(Connections, clearBtn.Activated:Connect(function()
+        clearTenantHistory()
+    end))
+
+    onTenantHistoryChange = renderHistory
+    renderHistory()
+
+    return page
+end)()
+
 local TAB_MAP = {
     Plant = { page = PlantPage, btn = TabPlantBtn },
     Clean = { page = CleanPage, btn = TabCleanBtn },
@@ -8279,6 +8414,7 @@ local TAB_MAP = {
     Ternak = { page = TernakPage, btn = TabTernakBtn },
     Domba = { page = DombaPage, btn = createTabPill("🐑  DOMBA") },
     Blindbox = { page = BlindboxPage, btn = createTabPill("🎁  BLINDBOX") },
+    History  = { page = HistoryPage,  btn = createTabPill("📜  HISTORY") },
     Detect   = { page = DetectPage,   btn = createTabPill("🛡️  DETECT") },
     Jam      = { page = JamPage,      btn = TabJamBtn },
 }
@@ -8326,6 +8462,7 @@ table.insert(Connections, TabAfkBtn.Activated:Connect(function() switchTab("Afk"
 table.insert(Connections, TabTernakBtn.Activated:Connect(function() switchTab("Ternak") end))
 table.insert(Connections, TAB_MAP.Domba.btn.Activated:Connect(function() switchTab("Domba") end))
 table.insert(Connections, TAB_MAP.Blindbox.btn.Activated:Connect(function() switchTab("Blindbox") end))
+table.insert(Connections, TAB_MAP.History.btn.Activated:Connect(function() switchTab("History") end))
 table.insert(Connections, TAB_MAP.Detect.btn.Activated:Connect(function() switchTab("Detect") end))
 table.insert(Connections, TabJamBtn.Activated:Connect(function() switchTab("Jam") end))
 
