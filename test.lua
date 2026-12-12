@@ -18,6 +18,24 @@ local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 local isScriptRunning = true
 local Connections = {}
 
+local GuiTexts = {}      -- set: [TextLabel|TextButton] = true
+local PlayerValues = {}  -- set: [ValueBase] = true
+do
+    local function addGui(d)
+        if d:IsA("TextLabel") or d:IsA("TextButton") then GuiTexts[d] = true end
+    end
+    local function addVal(d)
+        if d:IsA("ValueBase") then PlayerValues[d] = true end
+    end
+    for _, d in ipairs(PlayerGui:GetDescendants()) do addGui(d) end
+    for d in pairs(PlayerValues) do addVal(d) end
+    table.insert(Connections, PlayerGui.DescendantAdded:Connect(addGui))
+    table.insert(Connections, PlayerGui.DescendantRemoving:Connect(function(d) GuiTexts[d] = nil end))
+    table.insert(Connections, LocalPlayer.DescendantAdded:Connect(addVal))
+    table.insert(Connections, LocalPlayer.DescendantRemoving:Connect(function(d) PlayerValues[d] = nil end))
+end
+
+
 local getWorldDescendants = (function()
     local list, index, count = nil, {}, 0
 
@@ -231,7 +249,11 @@ local CleanState = {
     RoomNumber = "",
     Radius = CleanConfig.DefaultRadius,
     LoopInterval = CleanConfig.DefaultLoop,
-    USE_TELEPORT = true -- Mode Jarak Jauh (Auto TP ke kotoran)
+    USE_TELEPORT = true, -- Mode Jarak Jauh (Auto TP ke kotoran)
+    AutoKosan = true,     -- Auto deteksi kosan sendiri + hanya bersihkan kotoran di kosan kita
+    KosanDetected = false,-- true kalau kosan sendiri berhasil ditemukan
+    KosanModel = nil,     -- Model/Folder kosan kita (hasil deteksi)
+    LastDetect = 0
 }
 
 local function parseKosanID(idString)
@@ -240,106 +262,196 @@ local function parseKosanID(idString)
 end
 CleanState.KosanOwner, CleanState.RoomNumber = parseKosanID(CleanState.CurrentKosanID)
 
--- ========================================================
--- AUTO-DETECT KOSAN SENDIRI (berdasarkan UserId, tanpa input manual)
--- ========================================================
--- Mencari model/folder kosan di Workspace yang ID atau attribute-nya cocok
--- dengan UserId milik kita sendiri (format umum game ini: "UserID_RoomID",
--- contoh "8833771934_19"), lalu mengisi CleanState otomatis.
--- CATATAN: ini pencarian berdasarkan pola nama/attribute yang sudah dipakai
--- di bagian lain script (lihat extractKosanId & isOwnedByMe). Kalau struktur
--- kosan di game berbeda dari dugaan, hasilnya bisa tidak ketemu — di situasi
--- itu silakan isi manual seperti biasa lewat kotak ID KOSAN.
+
 local function autoDetectOwnKosan()
     local myId = tostring(LocalPlayer.UserId)
     local myName = string.lower(LocalPlayer.Name)
+    local myDisp = string.lower(LocalPlayer.DisplayName)
+    local idPat = myId .. "_%d+"
+    local char = LocalPlayer.Character
 
-    local function attrMatchesMe(obj)
-        local ok, attrs = pcall(function() return obj:GetAttributes() end)
-        if not ok or not attrs then return nil end
-        -- Cek field umum pemilik lebih dulu
-        local ownerVal = attrs.Owner or attrs.OwnerId or attrs.UserId or attrs.PemilikId or attrs.Pemilik
-        if ownerVal and tostring(ownerVal) == myId then
-            local id = attrs.KosanID or attrs.kosanId or attrs.Id or attrs.ID or attrs.RoomId or attrs.RoomNumber
-            if id then return tostring(id) end
-            return nil, true -- owner cocok tapi ID eksplisit tidak ada
-        end
-        -- Kadang ID lengkap langsung ada sebagai attribute
-        local idVal = attrs.KosanID or attrs.kosanId
-        if idVal and string.find(tostring(idVal), myId, 1, true) then
-            return tostring(idVal)
-        end
-        return nil
+    local function isMe(v)
+        local sv = string.lower(tostring(v))
+        return sv == myId or sv == myName or sv == myDisp
     end
 
-    local function nameMatchesMe(obj)
-        -- Pola persis "UserID_RoomID", contoh "8833771934_19"
-        if string.match(obj.Name, "^" .. myId .. "_%d+$") then
-            return obj.Name
-        end
-        return nil
+    local function ownerLikeKey(k)
+        local lk = string.lower(tostring(k))
+        return string.find(lk, "owner", 1, true) or string.find(lk, "pemilik", 1, true)
+            or string.find(lk, "user", 1, true) or string.find(lk, "player", 1, true)
+            or string.find(lk, "uid", 1, true)
     end
 
-    local best, bestOwnerOnly = nil, nil
-
-    local function scanFolder(container)
-        for _, obj in ipairs(container:GetChildren()) do
-            if obj:IsA("Model") or obj:IsA("Folder") or obj:IsA("BasePart") then
-                local byName = nameMatchesMe(obj)
-                if byName then return byName end
-
-                local byAttr, ownerOnlyHit = attrMatchesMe(obj)
-                if byAttr then return byAttr end
-                if ownerOnlyHit and not bestOwnerOnly then
-                    bestOwnerOnly = obj.Name -- simpan sebagai cadangan kalau tidak ada ID eksplisit
-                end
-
-                -- Cek satu level ke dalam (mis. folder "Kosan" -> model per pemain)
-                for _, sub in ipairs(obj:GetChildren()) do
-                    if sub:IsA("Model") or sub:IsA("BasePart") then
-                        local subByName = nameMatchesMe(sub)
-                        if subByName then return subByName end
-                        local subByAttr = attrMatchesMe(sub)
-                        if subByAttr then return subByAttr end
-                    end
-                end
-            end
+    -- container (Model/Folder) untuk sebuah objek hasil temuan
+    local function containerOf(obj)
+        if obj:IsA("BasePart") then
+            local p = obj.Parent
+            if p and p ~= Workspace and (p:IsA("Model") or p:IsA("Folder")) then return p end
         end
-        return nil
+        return obj
     end
 
-    -- 1. Prioritaskan folder yang namanya mengandung kata kosan/kamar/room/plot
-    for _, child in ipairs(Workspace:GetChildren()) do
-        local lname = string.lower(child.Name)
-        if string.find(lname, "kosan", 1, true) or string.find(lname, "kamar", 1, true)
-            or string.find(lname, "room", 1, true) or string.find(lname, "plot", 1, true) then
-            best = scanFolder(child)
-            if best then break end
-        end
-    end
-
-    -- 2. Fallback: pindai langsung semua descendant Workspace (lebih lambat, dipakai kalau cara 1 gagal)
-    if not best then
+    -- cari Model/Folder yang namanya persis sama dengan ID (untuk ID yang dipelajari dari server)
+    local function findInstByName(id)
         for _, obj in ipairs(getWorldDescendants()) do
-            if obj:IsA("Model") or obj:IsA("BasePart") then
-                local byName = nameMatchesMe(obj)
-                if byName then best = byName break end
+            if obj.Name == id and (obj:IsA("Model") or obj:IsA("Folder")) then return obj end
+        end
+        return nil
+    end
+
+    -- 0. ID yang dikirim server ke kita (paling akurat; dipelajari dari event KosanStateService)
+    if CleanState.LearnedKosanID then
+        return true, CleanState.LearnedKosanID, findInstByName(CleanState.LearnedKosanID)
+    end
+
+    -- 1. Data di LocalPlayer: attribute / Value berisi "UserID_RoomID"
+    do
+        local okA, pAttrs = pcall(function() return LocalPlayer:GetAttributes() end)
+        if okA and pAttrs then
+            for _, v in pairs(pAttrs) do
+                local m = string.match(tostring(v), idPat)
+                if m then return true, m, nil end
+            end
+        end
+        for d in pairs(PlayerValues) do
+            if d:IsA("ValueBase") then
+                local okV, val = pcall(function() return d.Value end)
+                if okV and val ~= nil then
+                    local m = string.match(tostring(val), idPat)
+                    if m then return true, m, nil end
+                end
             end
         end
     end
 
-    best = best or bestOwnerOnly
-    if best then
-        return true, best
+    -- 2. Scan nama objek + Value di Workspace (nama mengandung "UserID_RoomID")
+    local plainInst, ownerInst, ownerId = nil, nil, nil
+    local world = getWorldDescendants()
+    for _, obj in ipairs(world) do
+        if obj:IsA("Model") or obj:IsA("Folder") or obj:IsA("BasePart") then
+            local n = obj.Name
+            local m = string.match(n, idPat)
+            if m then return true, m, containerOf(obj) end
+
+            -- nama sama persis dengan UserId / nama kita (bukan karakter kita)
+            if not plainInst and (obj:IsA("Model") or obj:IsA("Folder")) then
+                local ln = string.lower(n)
+                if (n == myId or ln == myName or ln == myDisp)
+                    and not (char and (obj == char or obj:IsDescendantOf(char)))
+                    and not Players:GetPlayerFromCharacter(obj) then
+                    plainInst = obj
+                end
+            end
+        elseif obj:IsA("ValueBase") then
+            local okV, val = pcall(function() return obj.Value end)
+            if okV and val ~= nil then
+                local m = string.match(tostring(val), idPat)
+                if m then return true, m, containerOf(obj.Parent or obj) end
+                if not ownerInst and ownerLikeKey(obj.Name) and isMe(val)
+                    and obj.Parent and obj.Parent ~= Workspace
+                    and not (char and obj:IsDescendantOf(char)) then
+                    ownerInst = obj.Parent
+                end
+            end
+        end
     end
-    return false, nil
+
+    -- 3. Scan Attribute Model/Folder: nilai berisi "UserID_RoomID", atau Owner = kita
+    for _, obj in ipairs(world) do
+        if obj:IsA("Model") or obj:IsA("Folder") then
+            local okAttr, attrs = pcall(function() return obj:GetAttributes() end)
+            if okAttr and attrs and next(attrs) ~= nil then
+                local ownerHit = false
+                for k, v in pairs(attrs) do
+                    local m = string.match(tostring(v), idPat)
+                    if m then return true, m, obj end
+                    if ownerLikeKey(k) and isMe(v) then ownerHit = true end
+                end
+                if ownerHit and not (char and (obj == char or obj:IsDescendantOf(char))) then
+                    local idv = attrs.KosanID or attrs.kosanId or attrs.Id or attrs.ID
+                        or attrs.RoomId or attrs.RoomNumber or attrs.Room or attrs.Kamar
+                    if idv ~= nil then
+                        local sid = tostring(idv)
+                        if string.match(sid, "^%d+_%d+$") then
+                            return true, sid, obj
+                        end
+                        return true, myId .. "_" .. sid, obj
+                    end
+                    ownerInst = ownerInst or obj
+                end
+            end
+        end
+    end
+
+    -- 4. Cadangan: model bernama UserId/nama kita, atau model dengan Owner = kita (ID tidak eksplisit)
+    if plainInst then return true, plainInst.Name, plainInst end
+    if ownerInst then return true, ownerInst.Name, ownerInst end
+    return false, nil, nil
+end
+
+-- Cetak diagnostik ke console (F9) supaya struktur kosan di game bisa dilihat kalau deteksi gagal
+local lastKosanDump = 0
+local function dumpKosanDiagnostics()
+    if os.clock() - lastKosanDump < 20 then return end
+    lastKosanDump = os.clock()
+    local myId, myName = tostring(LocalPlayer.UserId), LocalPlayer.Name
+    local lname = string.lower(myName)
+    local char = LocalPlayer.Character
+    print("========== [IndoKost] DIAGNOSTIK KOSAN ==========")
+    print("UserId:", myId, "| Nama:", myName, "| Display:", LocalPlayer.DisplayName)
+    print("ID dari server:", CleanState.LearnedKosanID or "(belum ada)")
+
+    print("Anak langsung Workspace:")
+    local n = 0
+    for _, c in ipairs(Workspace:GetChildren()) do
+        n += 1
+        if n > 40 then print("   ...") break end
+        print("  ", c.ClassName, c.Name, "(" .. #c:GetChildren() .. " anak)")
+    end
+
+    print("Objek yang namanya mengandung UserId/nama kita (maks 15):")
+    local hits = 0
+    for _, obj in ipairs(getWorldDescendants()) do
+        local ln = string.lower(obj.Name)
+        if string.find(ln, myId, 1, true) or (#lname >= 4 and string.find(ln, lname, 1, true)) then
+            if not (char and (obj == char or obj:IsDescendantOf(char))) then
+                hits += 1
+                print("  ", obj.ClassName, obj:GetFullName())
+                if hits >= 15 then break end
+            end
+        end
+    end
+    if hits == 0 then print("   (tidak ada)") end
+
+    print("Contoh path objek kotoran (maks 3):")
+    local dirt = 0
+    local tname = string.lower(CleanConfig.TargetName)
+    for _, obj in ipairs(getWorldDescendants()) do
+        if obj:IsA("BasePart") and string.lower(obj.Name) == tname then
+            dirt += 1
+            print("  ", obj:GetFullName())
+            if dirt >= 3 then break end
+        end
+    end
+    if dirt == 0 then print("   (tidak ada kotoran di Workspace saat ini)") end
+
+    print("Attribute LocalPlayer:")
+    local okA, pAttrs = pcall(function() return LocalPlayer:GetAttributes() end)
+    if okA and pAttrs and next(pAttrs) ~= nil then
+        for k, v in pairs(pAttrs) do print("  ", k, "=", tostring(v)) end
+    else
+        print("   (kosong)")
+    end
+    print("======== kirim output ini ke pembuat script ========")
 end
 
 -- Terapkan hasil deteksi ke CleanState (dipanggil saat start & lewat tombol GUI)
 local function applyDetectedKosan(showLog)
-    local ok, id = autoDetectOwnKosan()
+    local ok, id, inst = autoDetectOwnKosan()
     if ok and id and id ~= "" then
         CleanState.CurrentKosanID = id
+        CleanState.KosanModel = inst
+        CleanState.KosanDetected = true
         CleanState.KosanOwner, CleanState.RoomNumber = parseKosanID(id)
         if showLog then
             print("[IndoKost] Kosan sendiri terdeteksi otomatis: " .. id)
@@ -347,7 +459,8 @@ local function applyDetectedKosan(showLog)
         return true, id
     end
     if showLog then
-        warn("[IndoKost] Kosan sendiri tidak terdeteksi otomatis, silakan isi manual di kotak ID KOSAN.")
+        warn("[IndoKost] Kosan sendiri tidak terdeteksi otomatis, silakan isi manual di kotak ID KOSAN. Lihat diagnostik di console (F9).")
+        pcall(dumpKosanDiagnostics)
     end
     return false, nil
 end
@@ -448,6 +561,41 @@ pcall(function()
         :WaitForChild("CleanProgress", 5)
 end)
 
+-- Belajar ID kosan kita dari event server (KosanStateService.RE.*): kalau ada argumen
+-- berisi "UserID_RoomID" milik kita, itu ID kosan yang dipakai game. Pasif, tanpa scan.
+pcall(function()
+    local pat = tostring(LocalPlayer.UserId) .. "_%d+"
+    local function scan(v, depth)
+        local t = type(v)
+        if t == "string" then
+            return string.match(v, pat)
+        elseif t == "table" and depth < 3 then
+            for _, x in pairs(v) do
+                local r = scan(x, depth + 1)
+                if r then return r end
+            end
+        end
+        return nil
+    end
+    local folder = CleanEvent and CleanEvent.Parent
+    if not folder then return end
+    for _, re in ipairs(folder:GetChildren()) do
+        if re:IsA("RemoteEvent") then
+            table.insert(Connections, re.OnClientEvent:Connect(function(...)
+                for i = 1, select("#", ...) do
+                    local id = scan((select(i, ...)), 1)
+                    if id and id ~= CleanState.LearnedKosanID then
+                        CleanState.LearnedKosanID = id
+                        if CleanState.AutoKosan and CleanState.DetectNow then
+                            pcall(CleanState.DetectNow, false)
+                        end
+                    end
+                end
+            end))
+        end
+    end
+end)
+
 local function fireCleanSignal(targetId)
     if not CleanEvent then return end
     if typeof(firesignal) == "function" then
@@ -462,12 +610,19 @@ local function findNearestDirt()
     if not char or not char:FindFirstChild("HumanoidRootPart") then return nil end
     local rootPos = char.HumanoidRootPart.Position
 
+    -- Auto Kosan: kalau kosan kita sudah terdeteksi, abaikan kotoran di kosan orang lain
+    local isMine = nil
+    if CleanState.AutoKosan and CleanState.KosanDetected and CleanState.MakeOwnerCheck then
+        isMine = CleanState.MakeOwnerCheck()
+    end
+
+    local targetName = CleanConfig.TargetName:lower()
     local nearest, minDist = nil, CleanState.Radius
     for _, obj in ipairs(getWorldDescendants()) do
-        if obj:IsA("BasePart") and obj.Name:lower() == CleanConfig.TargetName:lower() then
+        if obj:IsA("BasePart") and obj.Name:lower() == targetName then
             if obj.Material == CleanConfig.TargetMaterial then
                 local dist = (obj.Position - rootPos).Magnitude
-                if dist <= minDist then
+                if dist <= minDist and (not isMine or isMine(obj)) then
                     minDist = dist
                     nearest = obj
                 end
@@ -502,6 +657,12 @@ local TrashConfig = {
     DisposeSettleDelay = 0.03,  -- jeda setelah TP ke tong sebelum mulai buang
     DisposeFireDelay = 0.04,    -- jeda antar buang sampah di tong yang sama
     DisposeLoopInterval = 0.1,  -- jeda antar loop selama fase BUANG (menggantikan LoopInterval)
+
+    -- Tunggu pembuangan selesai dulu baru pindah (supaya tidak keburu TP sebelum server memproses)
+    WaitDisposeDone = true,      -- true = tetap di tong sampai sampah benar-benar habis
+    DisposeConfirmTimeout = 0.5, -- detik, batas tunggu sampah habis dari tas (lewat ini tetap lanjut)
+    DisposeRetryDelay = 0.1,     -- jeda tembak ulang untuk sisa sampah yang belum terbuang
+    DisposeAfterDelay = 0.1,     -- jeda tambahan setelah selesai, memberi waktu server memproses
 
     -- Buang hanya ke tong milik kosan sendiri
     OwnBinOnly = true,          -- true = hanya tong yang cocok dengan ID kosan / owner kita
@@ -596,6 +757,17 @@ local function isOwnedByMe(inst, tokens)
         node = node.Parent
     end
     return false
+end
+
+-- Pemeriksa kepemilikan untuk kotoran: di dalam model kosan kita, atau cocok token owner
+CleanState.MakeOwnerCheck = function()
+    local model = CleanState.KosanModel
+    if model and not model.Parent then model = nil end
+    local tokens = ownerTokens()
+    return function(obj)
+        if model and obj:IsDescendantOf(model) then return true end
+        return isOwnedByMe(obj, tokens)
+    end
 end
 
 local function logBinChoice(prompt, owned)
@@ -703,7 +875,7 @@ local function fullNoticeVisible()
     lastNoticeScan = os.clock()
 
     local found = false
-    for _, obj in ipairs(PlayerGui:GetDescendants()) do
+    for obj in pairs(GuiTexts) do
         if obj:IsA("TextLabel") and obj.Text ~= "" and obj.TextTransparency < 1 and guiShown(obj) then
             if hasKeyword(string.lower(obj.Text), TrashConfig.FullKeywords) then
                 found = true
@@ -750,7 +922,7 @@ local function readCleanPercent()
     lastPctScan = os.clock()
 
     local found = nil
-    for _, obj in ipairs(PlayerGui:GetDescendants()) do
+    for obj in pairs(GuiTexts) do
         if (obj:IsA("TextLabel") or obj:IsA("TextButton")) and obj.Text ~= "" and guiShown(obj) then
             local text = string.lower(obj.Text)
             local num = string.match(text, "(%d+%.?%d*)%s*%%")
@@ -851,6 +1023,24 @@ local function disposeBurst()
 
         if TrashState.ToolDetected and getCarriedTrash() == 0 then break end
         task.wait(TrashConfig.DisposeFireDelay)
+    end
+
+    -- Tunggu sampai benar-benar terbuang sebelum pindah ke tempat lain
+    if fired > 0 and TrashConfig.WaitDisposeDone then
+        local t0 = os.clock()
+        if TrashState.ToolDetected then
+            -- masih ada sampah di tas: tetap di tong dan tembak ulang sampai habis / timeout
+            while isCleanRunning and isScriptRunning and getCarriedTrash() > 0
+                and os.clock() - t0 < TrashConfig.DisposeConfirmTimeout do
+                if prompt.Parent and prompt.Enabled then
+                    firePrompt(prompt)
+                end
+                task.wait(TrashConfig.DisposeRetryDelay)
+            end
+        end
+        if TrashConfig.DisposeAfterDelay > 0 and isCleanRunning and isScriptRunning then
+            task.wait(TrashConfig.DisposeAfterDelay)
+        end
     end
 
     return fired > 0 and "ok" or "nofire"
@@ -981,6 +1171,18 @@ local function startCleaningLoop()
         setCleanPhase("BERSIH")
 
         while isCleanRunning and isScriptRunning do
+            -- Auto Kosan: kalau model kosan hilang / belum ketemu, coba deteksi ulang tiap 10 detik
+            if CleanState.AutoKosan then
+                local m = CleanState.KosanModel
+                if CleanState.KosanDetected and m and not m.Parent then
+                    CleanState.KosanDetected = false
+                end
+                if not CleanState.KosanDetected and os.clock() - CleanState.LastDetect > 10 then
+                    CleanState.LastDetect = os.clock()
+                    if CleanState.DetectNow then pcall(CleanState.DetectNow, false) end
+                end
+            end
+
             local phase = TrashState.Phase
 
             if not TrashState.Enabled then
@@ -1091,11 +1293,18 @@ end
 -- AUTO ACC PENYEWA
 -- ========================================================
 local TenantConfig = {
-    Interval = 1,          -- detik antar permintaan terima penyewa
+    Interval = 0.5,        -- detik antar permintaan terima penyewa (dipercepat agar tawaran tidak keburu hilang)
     SpinAt = 10,           -- spin gratis saat jumlah penyewa mencapai angka ini
     SpinPollInterval = 2,  -- detik antar pengecekan jumlah penyewa
     -- Kata kunci untuk mencari jumlah penyewa di UI / attribute (huruf kecil)
-    TenantKeywords = { "penyewa", "tenant" }
+    TenantKeywords = { "penyewa", "tenant" },
+
+    -- Filter harga sewa (rupiah)
+    PriceFilter = true,           -- true = hanya terima penyewa yang harganya dalam rentang
+    MinPrice = 40000000,          -- minimal 40 juta
+    MaxPrice = 70000000,          -- maksimal 70 juta
+    PriceTolerance = 1000,        -- toleransi pembulatan harga (rupiah)
+    RejectOutOfRange = true       -- true = tolak yang di luar rentang, false = hanya dilewati
 }
 
 local TenantState = {
@@ -1107,7 +1316,9 @@ local TenantState = {
     SpinBaseline = 0,      -- cadangan: jumlah penyewa diterima yang sudah dipakai untuk spin
     SpinCount = 0,
     DetectedTenants = nil, -- jumlah penyewa terdeteksi
-    DetectSource = "-"
+    DetectSource = "-",
+    LastPrice = nil,       -- harga penyewa terakhir yang terbaca
+    PriceStatus = "Rentang: 40 jt - 70 jt"
 }
 
 local tenantRF = nil
@@ -1149,10 +1360,12 @@ end
 -- Return: jumlah (angka), sumber ("UI" / "Attr"), atau nil bila tidak ditemukan
 local function readTenantCount()
     -- 1) UI: teks seperti "Penyewa: 10/10" atau "Penyewa 10"
-    for _, obj in ipairs(PlayerGui:GetDescendants()) do
+    for obj in pairs(GuiTexts) do
         if (obj:IsA("TextLabel") or obj:IsA("TextButton")) and obj.Text ~= "" and guiShown(obj) then
             local text = string.lower(obj.Text)
 
+            -- murah dulu: label harus punya angka, baru bangun string gabungan nama parent
+            if string.find(text, "%d") then
             local parts = { text, string.lower(obj.Name) }
             local inst = obj.Parent
             for _ = 1, 3 do
@@ -1172,6 +1385,7 @@ local function readTenantCount()
                     if n then return tonumber(n), "UI" end
                 end
             end
+            end -- if string.find(text, "%d")
         end
     end
 
@@ -1186,7 +1400,7 @@ local function readTenantCount()
     end
 
     -- 3) leaderstats / Value di dalam pemain
-    for _, child in ipairs(LocalPlayer:GetDescendants()) do
+    for child in pairs(PlayerValues) do
         if (child:IsA("NumberValue") or child:IsA("IntValue"))
             and hasKeyword(string.lower(child.Name), TenantConfig.TenantKeywords) then
             return child.Value, "Value"
@@ -1273,23 +1487,313 @@ local function stopSpinWatcher()
     end
 end
 
+-- ========================================================
+-- FILTER HARGA PENYEWA (terima hanya yang harganya dalam rentang Min-Max)
+-- Harga dibaca dari: (1) event server PenyewaService.RE.*  (2) popup UI yang punya tombol "Terima".
+-- Kalau harga tidak terbaca, penyewa TIDAK diterima (aman) dan diagnostik dicetak ke console (F9).
+-- ========================================================
+local TenantPrice = (function()
+    local offer = nil          -- { price, at, src } dari event server
+    local eventLog = {}        -- sampel event terakhir (untuk diagnostik)
+    local seenAny = false      -- pernah berhasil membaca harga?
+    local runStart = os.clock()
+    local lastDump = 0
+    local ownGui = nil         -- ScreenGui hub ini sendiri (diabaikan saat scan UI)
+
+    -- "Rp 45.000.000" / "45jt" / "45,5 juta" / "45000000" -> angka rupiah
+    local function parsePrice(text, keyed)
+        local t = string.lower(tostring(text))
+        local n = string.match(t, "(%d+[%.,]?%d*)%s*juta") or string.match(t, "(%d+[%.,]?%d*)%s*jt")
+        if n then
+            local v = tonumber((string.gsub(n, ",", ".")))
+            if v then return v * 1000000 end
+        end
+        local g = string.match(t, "%d%d?%d?[%.,]%d%d%d[%.,]%d%d%d[%.,%d]*")
+        if g then
+            local v = tonumber((string.gsub(g, "[%.,]", "")))
+            if v then return v end
+        end
+        if string.find(t, "rp", 1, true) then
+            local g1 = string.match(t, "rp%s*(%d+[%.,]%d%d%d)")
+            if g1 then
+                local v = tonumber((string.gsub(g1, "[%.,]", "")))
+                if v then return v end
+            end
+            local plain = string.match(t, "rp%s*(%d%d%d%d%d+)")
+            if plain then return tonumber(plain) end
+        end
+        if keyed then
+            local v = tonumber(t)
+            if v and v >= 1000 then return v end
+        end
+        return nil
+    end
+
+    local function shortDump(v, depth)
+        local t = type(v)
+        if t == "table" then
+            if depth >= 3 then return "{...}" end
+            local parts, n = {}, 0
+            for k, x in pairs(v) do
+                n += 1
+                if n > 12 then parts[#parts + 1] = "..." break end
+                parts[#parts + 1] = tostring(k) .. "=" .. shortDump(x, depth + 1)
+            end
+            return "{" .. table.concat(parts, ", ") .. "}"
+        elseif t == "string" then
+            return '"' .. string.sub(v, 1, 40) .. '"'
+        end
+        return tostring(v)
+    end
+
+    local PRICE_KEYS = { "harga", "price", "sewa", "tarif", "bayar", "rent", "cost", "biaya", "fee", "amount", "nominal", "uang", "money", "cash", "value", "offer", "tawar" }
+    local function keyIsPrice(k)
+        local lk = string.lower(tostring(k))
+        for _, w in ipairs(PRICE_KEYS) do
+            if string.find(lk, w, 1, true) then return true end
+        end
+        return false
+    end
+
+    local function extract(v, depth, keyed, loose)
+        local t = type(v)
+        if t == "number" then
+            if keyed and v >= 1000 then return v end
+            -- fallback: angka polos 1 jt - 2 miliar tanpa nama field (hanya dipakai bila tidak ada yang lain)
+            if loose and v >= 1000000 and v <= 2000000000 then return v end
+        elseif t == "string" then
+            return parsePrice(v, keyed)
+        elseif t == "table" and depth < 4 then
+            for k, x in pairs(v) do -- prioritas: field yang namanya "harga/price/..."
+                if keyIsPrice(k) then
+                    local r = extract(x, depth + 1, true, loose)
+                    if r then return r end
+                end
+            end
+            for _, x in pairs(v) do
+                if type(x) == "table" or type(x) == "string" then
+                    local r = extract(x, depth + 1, false, loose)
+                    if r then return r end
+                end
+            end
+            if loose then
+                for _, x in pairs(v) do
+                    if type(x) == "number" then
+                        local r = extract(x, depth + 1, false, true)
+                        if r then return r end
+                    end
+                end
+            end
+        end
+        return nil
+    end
+
+    local function onEvent(re, ...)
+        local args = { ... }
+        if #eventLog < 10 then
+            eventLog[#eventLog + 1] = re.Name .. ": " .. shortDump(args, 0)
+        end
+        local price = extract(args, 0, false, false) or extract(args, 0, false, true)
+        if price then
+            offer = { price = price, at = os.clock(), src = "event:" .. re.Name }
+            seenAny = true
+            onTenantUpdate()
+        end
+    end
+
+    -- pasang listener ke semua RemoteEvent PenyewaService (di thread terpisah, tidak menahan load)
+    task.spawn(function()
+        pcall(function()
+            local re = ReplicatedStorage
+                :WaitForChild("NKSystem", 10)
+                :WaitForChild("Packages", 10)
+                :WaitForChild("Knit", 10)
+                :WaitForChild("Services", 10)
+                :WaitForChild("PenyewaService", 10)
+                :WaitForChild("RE", 10)
+            local function hook(r)
+                if r:IsA("RemoteEvent") then
+                    table.insert(Connections, r.OnClientEvent:Connect(function(...) onEvent(r, ...) end))
+                end
+            end
+            for _, r in ipairs(re:GetChildren()) do hook(r) end
+            table.insert(Connections, re.ChildAdded:Connect(hook))
+        end)
+    end)
+
+    local function isVisible(obj)
+        local cur = obj
+        while cur and cur ~= game do
+            if cur:IsA("GuiObject") and not cur.Visible then return false end
+            if cur:IsA("ScreenGui") and not cur.Enabled then return false end
+            cur = cur.Parent
+        end
+        return true
+    end
+
+    local function isAcceptText(t)
+        return (string.find(t, "^terima") ~= nil or string.find(t, "^accept") ~= nil)
+            and string.find(t, "tolak", 1, true) == nil
+    end
+
+    -- Popup UI: cari tombol "Terima" yang tampil, lalu ambil label harga di sekitarnya
+    local function readUI()
+        local pg = LocalPlayer:FindFirstChild("PlayerGui")
+        if not pg then return nil end
+        local acceptBtn = nil
+        for d in pairs(GuiTexts) do
+            if (d:IsA("TextButton") or d:IsA("TextLabel")) and isAcceptText(string.lower(d.Text))
+                and not (ownGui and d:IsDescendantOf(ownGui)) and isVisible(d) then
+                acceptBtn = d
+                break
+            end
+        end
+        if not acceptBtn then return nil end
+        local cur = acceptBtn
+        for _ = 1, 5 do
+            cur = cur.Parent
+            if not cur or cur:IsA("ScreenGui") then break end
+            local first, hinted = nil, nil
+            for _, d in ipairs(cur:GetDescendants()) do
+                if d:IsA("TextLabel") and d ~= acceptBtn and isVisible(d) then
+                    local p = parsePrice(d.Text, false)
+                    if p and p >= 1000 then
+                        first = first or p
+                        if not hinted and (keyIsPrice(d.Name) or (d.Parent and keyIsPrice(d.Parent.Name))) then
+                            hinted = p
+                        end
+                    end
+                end
+            end
+            -- level terdekat yang punya harga menang; di dalamnya utamakan label bernama harga/sewa/price
+            if hinted or first then return hinted or first end
+        end
+        return nil
+    end
+
+    local function getOfferPrice()
+        if offer and os.clock() - offer.at < 15 then
+            return offer.price, offer.src
+        end
+        offer = nil
+        local p = readUI()
+        if p then
+            seenAny = true
+            return p, "ui"
+        end
+        return nil, nil
+    end
+
+    local function fmt(price)
+        if price == math.huge then return "∞" end
+        local s = string.format("%.2f", price / 1000000)
+        s = string.gsub(s, "0+$", "")
+        s = string.gsub(s, "%.$", "")
+        return s .. " jt"
+    end
+
+    local function dump()
+        lastDump = os.clock()
+        print("========== [IndoKost] DIAGNOSTIK HARGA PENYEWA ==========")
+        print("Filter:", fmt(TenantConfig.MinPrice), "-", fmt(TenantConfig.MaxPrice), "| harga pernah terbaca:", seenAny)
+        pcall(function()
+            local svc = ReplicatedStorage.NKSystem.Packages.Knit.Services.PenyewaService
+            for _, folder in ipairs(svc:GetChildren()) do
+                local names = {}
+                for _, c in ipairs(folder:GetChildren()) do names[#names + 1] = c.ClassName .. ":" .. c.Name end
+                print("PenyewaService." .. folder.Name .. " =", table.concat(names, ", "))
+            end
+        end)
+        print("Event server yang tertangkap (maks 10):")
+        if #eventLog == 0 then print("   (belum ada event)") end
+        for _, line in ipairs(eventLog) do print("  ", line) end
+        local pg = LocalPlayer:FindFirstChild("PlayerGui")
+        if pg then
+            print("Tombol/label terkait di layar (maks 15):")
+            local n = 0
+            for d in pairs(GuiTexts) do
+                if (d:IsA("TextButton") or d:IsA("TextLabel")) and not (ownGui and d:IsDescendantOf(ownGui)) and isVisible(d) then
+                    local t = string.lower(d.Text)
+                    if isAcceptText(t) or string.find(t, "tolak", 1, true) or string.find(t, "rp", 1, true)
+                        or string.find(t, "juta", 1, true) then
+                        n += 1
+                        print("  ", d.ClassName, d:GetFullName(), "=", d.Text)
+                        if n >= 15 then break end
+                    end
+                end
+            end
+            if n == 0 then print("   (tidak ada)") end
+        end
+        print("======== kirim output ini ke pembuat script ========")
+    end
+
+    -- return: ikut Respond? , jawaban (true = terima, false = tolak)
+    local function decide()
+        local price, src = getOfferPrice()
+        if not price then
+            TenantState.PriceStatus = "⏳ Menunggu tawaran / harga belum terbaca"
+            if not seenAny and os.clock() - runStart > 25 and os.clock() - lastDump > 90 then
+                task.spawn(dump)
+            end
+            onTenantUpdate()
+            return false
+        end
+
+        TenantState.LastPrice = price
+        local tol = TenantConfig.PriceTolerance or 0
+        if price >= TenantConfig.MinPrice - tol and price <= TenantConfig.MaxPrice + tol then
+            TenantState.PriceStatus = "✅ " .. fmt(price) .. " → diterima (" .. tostring(src) .. ")"
+            onTenantUpdate()
+            return true, true
+        end
+
+        if TenantConfig.RejectOutOfRange then
+            TenantState.PriceStatus = "❌ " .. fmt(price) .. " di luar rentang → ditolak"
+            onTenantUpdate()
+            return true, false
+        end
+
+        TenantState.PriceStatus = "⏭ " .. fmt(price) .. " di luar rentang → dilewati"
+        onTenantUpdate()
+        return false
+    end
+
+    return {
+        decide = decide,
+        consume = function() offer = nil end,
+        reset = function() runStart = os.clock() end,
+        fmt = fmt,
+        dump = dump,
+        parsePrice = parsePrice,
+        setOwnGui = function(g) ownGui = g end,
+    }
+end)()
+
 local function startTenantWorker()
     if tenantThread then return end
+    TenantPrice.reset()
     tenantThread = task.spawn(function()
         while TenantState.Running and isScriptRunning do
             local rf = getTenantRemote()
             if rf then
-                local ok, result = pcall(function()
-                    return rf:InvokeServer(true) -- true = terima penyewa
-                end)
-                if ok then
-                    TenantState.CallCount += 1
-                    if result == true then
-                        TenantState.AcceptCount += 1
+                local doRespond, answer = true, true
+                if TenantConfig.PriceFilter then
+                    doRespond, answer = TenantPrice.decide()
+                end
+                if doRespond then
+                    local ok, result = pcall(function()
+                        return rf:InvokeServer(answer) -- true = terima penyewa, false = tolak
+                    end)
+                    if ok then
+                        TenantState.CallCount += 1
+                        if result == true and answer then
+                            TenantState.AcceptCount += 1
+                        end
+                        if TenantConfig.PriceFilter and result ~= false then TenantPrice.consume() end
+                        onTenantUpdate()
+                    else
+                        warn("[AutoAccPenyewa Error]:", result)
                     end
-                    onTenantUpdate()
-                else
-                    warn("[AutoAccPenyewa Error]:", result)
                 end
             else
                 warn("[AutoAccPenyewa]: Remote PenyewaService.Respond tidak ditemukan")
@@ -2311,7 +2815,7 @@ local TernakHub = (function()
     -- Deteksi aktif isi tangki traktor dari UI, Model Traktor, Attributes, & Values
     local function readTraktorTank()
         -- 1. Baca dari UI layar (PlayerGui): HUD Traktor / status tangki
-        for _, obj in ipairs(PlayerGui:GetDescendants()) do
+        for obj in pairs(GuiTexts) do
             if (obj:IsA("TextLabel") or obj:IsA("TextButton")) and obj.Text ~= "" and guiShown(obj) then
                 local text = string.lower(obj.Text)
                 local name = string.lower(obj.Name)
@@ -2381,7 +2885,7 @@ local TernakHub = (function()
             end
         end
 
-        for _, child in ipairs(LocalPlayer:GetDescendants()) do
+        for child in pairs(PlayerValues) do
             if child:IsA("ValueBase") then
                 local lc = string.lower(child.Name)
                 for _, kw in ipairs(TANK_KEYWORDS) do
@@ -3450,7 +3954,7 @@ local MancingHub = (function()
         end
         local pg = LocalPlayer:FindFirstChild("PlayerGui")
         if not pg then return nil end
-        for _, d in ipairs(pg:GetDescendants()) do
+        for d in pairs(GuiTexts) do
             if (d:IsA("TextLabel") or d:IsA("TextButton"))
                 and string.find(string.upper(d.Text), "KLIK CEPAT", 1, true) and isVisible(d) then
                 miniCache = d
@@ -3520,7 +4024,7 @@ local MancingHub = (function()
         if not pg then return end
         print("[AutoMancing] Minigame tidak ketemu. Teks GUI yang terlihat:")
         local n = 0
-        for _, d in ipairs(pg:GetDescendants()) do
+        for d in pairs(GuiTexts) do
             if d:IsA("TextLabel") and d.Text ~= "" and isVisible(d) then
                 print("  ", d:GetFullName(), "=", d.Text)
                 n += 1
@@ -3830,6 +4334,7 @@ do
 end
 
 local ScreenGui = Instance.new("ScreenGui")
+TenantPrice.setOwnGui(ScreenGui)
 ScreenGui.Name = "IndoKostUltraHub"
 ScreenGui.ResetOnSpawn = false
 ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
@@ -4184,6 +4689,628 @@ do
     playDecor()
 end
 
+
+-- ========================================================
+-- AUTO JAM AJAIB: modul target kosan level 9/10 dari script pengganti
+-- ========================================================
+local JamAjaibHub = (function()
+    local Config = {
+        TargetLv10      = true,   -- deteksi & tembak kosan level 10
+        TargetLv9       = true,   -- deteksi & tembak kosan level 9
+        OwnKosanOnly    = true,   -- deteksi hanya ke kost milik kita sendiri
+        AutoEquip       = true,   -- otomatis equip tool Jam Ajaib dari Backpack
+        WaitTenant      = true,   -- deteksi jika tidak ada penyewa dan tunggu sampai ada penyewa
+        Interval        = 1.0,    -- detik jeda antar siklus pengecekan
+        ShootDelay      = 0.35,   -- detik jeda antar tembakan ke kosan berbeda
+        ThrowDelay      = 0.50,   -- detik jeda sebelum lempar/tembak jam ajaib (setelah equip)
+        CooldownPerRoom = 5.0,    -- detik jeda sebelum kosan yang sama ditembak lagi
+        SkipEmpty       = true,   -- lewati kosan yang dibalas server {ok=false, alasan="kosong"}
+        EmptyRetry      = 10.0,   -- detik sebelum kosan kosong dicoba ditembak lagi
+    }
+
+    -- ====================================================
+    -- BLOKIR NOTIF "Bukan Rumah" & "Belum Ada Penyewa" (notif gagal Jam Ajaib)
+    -- Handler notif asli dibungkus: notif lain tetap tampil normal.
+    -- ====================================================
+    do
+        local BLOCKED_TITLES = {
+            ["bukan rumah"] = true,
+            ["belum ada penyewa"] = true, -- "Jam Ajaib cuma bekerja di rumah yang sedang disewa."
+        }
+        local function isBlockedTitle(title)
+            if type(title) ~= "string" then return false end
+            return BLOCKED_TITLES[string.lower((title:gsub("^%s+", ""):gsub("%s+$", "")))] == true
+        end
+        local genv = (typeof(getgenv) == "function" and getgenv()) or _G
+
+        -- Pulihkan hasil eksekusi sebelumnya dulu (lepas pembungkus lama + aktifkan lagi handler asli),
+        -- supaya eksekusi ulang tidak menumpuk pembungkus dan notif tidak muncul berkali-kali.
+        if type(genv.__IndoKostNotifRestore) == "function" then
+            pcall(genv.__IndoKostNotifRestore)
+        end
+        genv.__IndoKostNotifRestore = nil
+
+        -- Executor tertentu (mis. Delta / Velocity) bisa tidak mendukung Disable/Enable pada koneksi.
+        -- Mode PULIH: Disable + Enable tersedia -> pembungkus bisa dilepas dan handler asli dikembalikan.
+        -- Mode SEKALI: hanya Disable -> pembungkus dipasang sekali per sesi game, tidak ditumpuk lagi.
+        local okEv, NotifyEvent = pcall(function()
+            return ReplicatedStorage.NKSystem.Packages.Knit.Services.MoneyService.RE.Notify
+        end)
+        if okEv and NotifyEvent and typeof(getconnections) == "function" then
+            local okC, conns = pcall(getconnections, NotifyEvent.OnClientEvent)
+            if okC and type(conns) == "table" then
+                local first = conns[1]
+                local canDisable = first ~= nil and pcall(function() return first.Disable end) and type(first.Disable) == "function"
+                local canEnable  = first ~= nil and pcall(function() return first.Enable end) and type(first.Enable) == "function"
+
+                if not canDisable then
+                    warn("[Jam Ajaib] Executor tidak mendukung Disable koneksi, blokir notif tidak aktif")
+                    conns = {}
+                elseif not canEnable then
+                    -- Mode SEKALI: lewati bila pembungkus sudah pernah dipasang di sesi ini
+                    if genv.__IndoKostNotifOnce then
+                        conns = {}
+                    else
+                        genv.__IndoKostNotifOnce = true
+                    end
+                end
+
+                local wrappers, disabled = {}, {}
+                -- Daftar fungsi pembungkus milik script ini (dilewati bila masih tersisa)
+                genv.__IndoKostNotifWrapFns = genv.__IndoKostNotifWrapFns or setmetatable({}, { __mode = "k" })
+                local wrapFns = genv.__IndoKostNotifWrapFns
+
+                for _, c in ipairs(conns) do
+                    local fn = c.Function
+                    if type(fn) == "function" and not wrapFns[fn] then
+                        local okDis = pcall(function() c:Disable() end)
+                        if okDis then
+                            table.insert(disabled, c)
+                            local wrapper = function(title, ...)
+                                if isBlockedTitle(title) then return end
+                                return fn(title, ...)
+                            end
+                            wrapFns[wrapper] = true
+                            table.insert(wrappers, NotifyEvent.OnClientEvent:Connect(wrapper))
+                        end
+                    end
+                end
+
+                -- Dipanggil saat script ditutup / dieksekusi ulang (hanya mode PULIH)
+                if canEnable then genv.__IndoKostNotifRestore = function()
+                    for _, w in ipairs(wrappers) do
+                        pcall(function() w:Disconnect() end)
+                    end
+                    for _, c in ipairs(disabled) do
+                        pcall(function() c:Enable() end)
+                    end
+                    table.clear(wrappers)
+                    table.clear(disabled)
+                end end
+            end
+        else
+            warn("[Jam Ajaib] Executor tidak mendukung getconnections, blokir notif tidak aktif")
+        end
+    end
+
+    local State = {
+        Running       = false,
+        ShotCount     = 0,
+        SuccessCount  = 0,
+        DetectedLv10  = 0,
+        DetectedLv9   = 0,
+        WaitingTenant = false,
+        LastTarget    = "-",
+        LastResult    = "Idle",
+        RecentShots   = {},      -- [kosanId / model] = os.clock()
+        EmptyUntil    = {},      -- [kosanId / model] = os.clock() batas dilewati (kosan kosong)
+        SkipCount     = 0,       -- jumlah kosan kosong yang dilewati
+    }
+
+    local cb = { update = function() end }
+    local jamRF = nil
+    local workerThread = nil
+
+    local function getJamRemote()
+        if jamRF and jamRF.Parent then return jamRF end
+        pcall(function()
+            jamRF = ReplicatedStorage
+                :WaitForChild("NKSystem", 5)
+                :WaitForChild("Packages", 5)
+                :WaitForChild("Knit", 5)
+                :WaitForChild("Services", 5)
+                :WaitForChild("JamAjaibService", 5)
+                :WaitForChild("RF", 5)
+                :WaitForChild("Tembak", 5)
+        end)
+        return jamRF
+    end
+
+    -- Auto equip tool Jam Ajaib dari Backpack jika ada
+    local function equipJamAjaib()
+        if not Config.AutoEquip then return end
+        local char = LocalPlayer.Character
+        if not char then return end
+
+        for _, item in ipairs(char:GetChildren()) do
+            if item:IsA("Tool") and string.find(string.lower(item.Name), "jam", 1, true) then
+                return item
+            end
+        end
+
+        local bp = LocalPlayer:FindFirstChildOfClass("Backpack")
+        if bp then
+            for _, item in ipairs(bp:GetChildren()) do
+                if item:IsA("Tool") and string.find(string.lower(item.Name), "jam", 1, true) then
+                    local hum = char:FindFirstChildOfClass("Humanoid")
+                    if hum then
+                        pcall(function() hum:EquipTool(item) end)
+                        task.wait(0.1)
+                    end
+                    return item
+                end
+            end
+        end
+        return nil
+    end
+
+    -- Deteksi apakah kosan memiliki penyewa (kamar terisi vs kosong)
+    local function hasTenantRaw(obj)
+        if not obj then return false end
+
+        -- 1. Cek Attributes pada model kosan
+        local okAttr, attrs = pcall(function() return obj:GetAttributes() end)
+        if okAttr and attrs then
+            for k, v in pairs(attrs) do
+                local lk = string.lower(tostring(k))
+                if string.find(lk, "penyewa", 1, true) or string.find(lk, "tenant", 1, true) or string.find(lk, "occup", 1, true) or string.find(lk, "terisi", 1, true) then
+                    if type(v) == "boolean" then
+                        return v
+                    elseif type(v) == "number" then
+                        return v > 0
+                    elseif type(v) == "string" then
+                        local lv = string.lower(v)
+                        if lv == "kosong" or lv == "empty" or lv == "" or lv == "none" or lv == "false" or lv == "0" then
+                            return false
+                        else
+                            return true
+                        end
+                    end
+                end
+            end
+        end
+
+        -- 2. Cek ValueBase di dalam model kosan
+        for _, child in ipairs(obj:GetChildren()) do
+            if child:IsA("ValueBase") then
+                local lc = string.lower(child.Name)
+                if string.find(lc, "penyewa", 1, true) or string.find(lc, "tenant", 1, true) or string.find(lc, "terisi", 1, true) then
+                    local val = child.Value
+                    if type(val) == "boolean" then return val end
+                    if type(val) == "number" then return val > 0 end
+                    if type(val) == "string" then
+                        local lv = string.lower(val)
+                        if lv == "kosong" or lv == "empty" or lv == "" or lv == "none" then return false end
+                        return true
+                    end
+                end
+            end
+        end
+
+        -- 3. Cek TextLabel di dalam model kosan (pintu / papan kamar)
+        local sawEmpty = false
+        local sawOccupied = false
+        for _, desc in ipairs(obj:GetDescendants()) do
+            if desc:IsA("TextLabel") or desc:IsA("TextButton") then
+                local txt = string.lower(desc.Text or "")
+                if txt ~= "" then
+                    if string.find(txt, "kosong", 1, true) or string.find(txt, "belum ada penyewa", 1, true) or string.find(txt, "tidak ada penyewa", 1, true) or string.find(txt, "vacant", 1, true) then
+                        sawEmpty = true
+                    end
+                    if string.find(txt, "terisi", 1, true) or string.find(txt, "occupied", 1, true) or string.match(txt, "%d+:%d+") or string.find(txt, "sewa", 1, true) then
+                        sawOccupied = true
+                    end
+                end
+            end
+        end
+
+        if sawEmpty and not sawOccupied then
+            return false
+        end
+        if sawOccupied then
+            return true
+        end
+
+        -- 4. Pengecekan jumlah penyewa global pemain via readTenantCount()
+        if typeof(readTenantCount) == "function" then
+            local gCount = readTenantCount()
+            if gCount ~= nil then
+                return gCount > 0
+            end
+        end
+
+        return true
+    end
+
+    local tenantCache = setmetatable({}, { __mode = "k" })
+    local function hasTenant(obj)
+        if not obj then return false end
+        local c = tenantCache[obj]
+        local now = os.clock()
+        if c and now - c.t < 1.5 then return c.v end
+        local v = hasTenantRaw(obj)
+        tenantCache[obj] = { v = v, t = now }
+        return v
+    end
+
+    -- Deteksi level kosan dari Attributes, Children Values, TextLabels, atau Nama
+    local function detectLevelRaw(obj)
+        if not obj then return nil end
+
+        -- 1. Cek Attributes
+        local okAttr, attrs = pcall(function() return obj:GetAttributes() end)
+        if okAttr and attrs then
+            for k, v in pairs(attrs) do
+                local lk = string.lower(tostring(k))
+                if string.find(lk, "level", 1, true) or lk == "lv" or lk == "lvl" or string.find(lk, "tingkat", 1, true) then
+                    local num = tonumber(v) or tonumber(string.match(tostring(v), "%d+"))
+                    if num then return num end
+                end
+            end
+        end
+
+        -- 2. Cek ValueBase
+        for _, child in ipairs(obj:GetChildren()) do
+            if child:IsA("ValueBase") then
+                local lc = string.lower(child.Name)
+                if string.find(lc, "level", 1, true) or lc == "lv" or lc == "lvl" then
+                    local num = tonumber(child.Value) or tonumber(string.match(tostring(child.Value), "%d+"))
+                    if num then return num end
+                end
+            end
+        end
+
+        -- 3. Cek TextLabel di BillboardGui / SurfaceGui
+        for _, desc in ipairs(obj:GetDescendants()) do
+            if desc:IsA("TextLabel") or desc:IsA("TextButton") then
+                local txt = string.lower(desc.Text or "")
+                if string.find(txt, "level", 1, true) or string.find(txt, "lv", 1, true) then
+                    local num = string.match(txt, "level%s*(%d+)")
+                        or string.match(txt, "lv%s*%.?%s*(%d+)")
+                        or string.match(txt, "lvl%s*(%d+)")
+                    if num then return tonumber(num) end
+                end
+            end
+        end
+
+        -- 4. Cek Nama Model
+        local lname = string.lower(obj.Name)
+        local num = string.match(lname, "level%s*(_?%d+)") or string.match(lname, "lv%s*(_?%d+)")
+        if num then
+            num = string.gsub(num, "_", "")
+            return tonumber(num)
+        end
+
+        return nil
+    end
+
+    -- Level kosan jarang berubah: cache 3 detik per model (hindari scan GetDescendants tiap siklus)
+    local levelCache = setmetatable({}, { __mode = "k" })
+    local function detectLevel(obj)
+        if not obj then return nil end
+        local c = levelCache[obj]
+        local now = os.clock()
+        if c and now - c.t < 3 then return c.v end
+        local v = detectLevelRaw(obj)
+        levelCache[obj] = { v = v, t = now }
+        return v
+    end
+
+    -- Ekstraksi KosanID (mis. "8833771934_19" atau ID numerik)
+    local function extractKosanId(obj)
+        if not obj then return "Unknown" end
+        local okAttr, attrs = pcall(function() return obj:GetAttributes() end)
+        if okAttr and attrs then
+            local id = attrs.KosanID or attrs.kosanId or attrs.Id or attrs.ID or attrs.RoomId or attrs.RoomNumber
+            if id then return tostring(id) end
+        end
+
+        if string.find(obj.Name, "^%d+_%d+$") then
+            return obj.Name
+        end
+
+        return obj.Name
+    end
+
+    -- Dapatkan posisi Vector3 dari kosan
+    local function getKosanPos(obj)
+        if obj:IsA("Model") then
+            local ok, cf = pcall(function() return obj:GetPivot() end)
+            if ok and cf then return cf.Position end
+        elseif obj:IsA("BasePart") then
+            return obj.Position
+        end
+        return nil
+    end
+
+    -- Pindai kosan target (Level 10 dan Level 9), dengan filter kepemilikan sendiri
+    local function scanKosan()
+        local targets = {}
+        local seen = {}
+        local count10, count9 = 0, 0
+        local tokens = (typeof(ownerTokens) == "function") and ownerTokens() or nil
+
+        local function evaluate(obj)
+            if not obj or seen[obj] then return end
+            if not (obj:IsA("Model") or obj:IsA("Folder") or obj:IsA("BasePart")) then return end
+
+            -- Filter: Hanya kosan milik kita sendiri bila OwnKosanOnly aktif
+            if Config.OwnKosanOnly and tokens and typeof(isOwnedByMe) == "function" then
+                if not isOwnedByMe(obj, tokens) then
+                    return
+                end
+            end
+
+            local lvl = detectLevel(obj)
+            if lvl then
+                local want = false
+                if lvl == 10 and Config.TargetLv10 then want = true count10 += 1 end
+                if lvl == 9 and Config.TargetLv9 then want = true count9 += 1 end
+
+                if want then
+                    seen[obj] = true
+                    local id = extractKosanId(obj)
+                    local pos = getKosanPos(obj)
+                    table.insert(targets, {
+                        Model = obj,
+                        Level = lvl,
+                        Id = id,
+                        Position = pos,
+                    })
+                end
+            end
+        end
+
+        -- 1. Cari di direct children / named folders
+        for _, child in ipairs(Workspace:GetChildren()) do
+            local lname = string.lower(child.Name)
+            if string.find(lname, "kosan", 1, true) or string.find(lname, "kamar", 1, true) or string.find(lname, "room", 1, true) or string.find(lname, "plot", 1, true) then
+                for _, sub in ipairs(child:GetChildren()) do
+                    evaluate(sub)
+                end
+                evaluate(child)
+            else
+                evaluate(child)
+            end
+        end
+
+        -- 2. Fallback scan Model di Workspace
+        if #targets == 0 and os.clock() - (State._lastWsScan or -99) >= 8 then
+            State._lastWsScan = os.clock()
+            for _, obj in ipairs(Workspace:GetDescendants()) do
+                if obj:IsA("Model") then
+                    local lname = string.lower(obj.Name)
+                    if string.find(lname, "kosan", 1, true) or string.find(lname, "kamar", 1, true) or string.find(lname, "room", 1, true) then
+                        evaluate(obj)
+                    end
+                end
+            end
+        end
+
+        State.DetectedLv10 = count10
+        State.DetectedLv9 = count9
+        return targets
+    end
+
+    -- Balasan server untuk kosan tanpa penyewa: { ok = false, alasan = "kosong" }
+    local function isEmptyResult(r)
+        return type(r) == "table" and r.ok == false
+            and string.lower(tostring(r.alasan or "")) == "kosong"
+    end
+
+    -- Coba format payload lain hanya bila gagal BUKAN karena kosan kosong
+    local function needRetry(ok, r)
+        if not ok then return true end
+        if type(r) == "table" and r.ok == false and not isEmptyResult(r) then return true end
+        return false
+    end
+
+    -- Eksekusi tembak ke 1 kosan target
+    local function shootTarget(target)
+        local rf = getJamRemote()
+        if not rf then
+            warn("[Jam Ajaib] Remote JamAjaibService.RF.Tembak tidak ditemukan!")
+            State.LastResult = "Remote tidak ditemukan"
+            cb.update()
+            return false
+        end
+
+        -- Auto Equip tool
+        equipJamAjaib()
+
+        -- Delay lempar: tunggu sebentar tepat sebelum jam ajaib dilempar
+        if Config.ThrowDelay and Config.ThrowDelay > 0 then
+            State.LastResult = string.format("Menunggu delay lempar (%.2fs)...", Config.ThrowDelay)
+            cb.update()
+            local throwWait = (typeof(AntiDetect) ~= "nil" and AntiDetect.cfg.Enabled)
+                and AntiDetect.jitterDelay(Config.ThrowDelay)
+                or Config.ThrowDelay
+            task.wait(throwWait)
+            if not isScriptRunning then return false end
+        end
+
+        -- Menyiapkan payload multi-format
+        local payloadTable = {
+            KosanID = target.Id,
+            Target = target.Model,
+            Model = target.Model,
+            Id = target.Id,
+            Level = target.Level,
+        }
+        payloadTable[1] = target.Id
+        payloadTable[2] = target.Model
+
+        local ok, result = false, nil
+
+        if typeof(AntiDetect) ~= "nil" and AntiDetect.cfg.Enabled then
+            ok, result = AntiDetect.safeInvoke(rf, target.Id or target.Model)
+            if needRetry(ok, result) then
+                ok, result = AntiDetect.safeInvoke(rf, payloadTable)
+            end
+            if needRetry(ok, result) then
+                ok, result = AntiDetect.safeInvoke(rf, { target.Id })
+            end
+            if needRetry(ok, result) then
+                ok, result = AntiDetect.safeInvoke(rf, target.Model)
+            end
+        else
+            ok, result = pcall(function() return rf:InvokeServer(target.Id or target.Model) end)
+            if needRetry(ok, result) then
+                ok, result = pcall(function() return rf:InvokeServer(payloadTable) end)
+            end
+            if needRetry(ok, result) then
+                ok, result = pcall(function() return rf:InvokeServer({ target.Id }) end)
+            end
+            if needRetry(ok, result) then
+                ok, result = pcall(function() return rf:InvokeServer(target.Model) end)
+            end
+        end
+
+        -- Kosan kosong: tandai & lewati sementara (tidak dihitung sebagai tembakan)
+        if Config.SkipEmpty and isEmptyResult(result) then
+            State.EmptyUntil[target.Id or target.Model] = os.clock() + Config.EmptyRetry
+            State.SkipCount += 1
+            State.LastTarget = string.format("%s (Lv %d)", tostring(target.Id), target.Level)
+            State.LastResult = "Kosong - dilewati: " .. tostring(target.Id)
+            print(string.format("[Jam Ajaib] Kosan %s kosong, dilewati", tostring(target.Id)))
+            cb.update()
+            return false
+        end
+
+        State.ShotCount += 1
+        State.LastTarget = string.format("%s (Lv %d)", tostring(target.Id), target.Level)
+        State.RecentShots[target.Id or target.Model] = os.clock()
+
+        local isSuccess = ok and result ~= false and not (type(result) == "table" and result.ok == false)
+        if isSuccess then
+            State.SuccessCount += 1
+            State.LastResult = "OK - Berhasil tembak!"
+            print(string.format("[Jam Ajaib] SUKSES Tembak Kosan: %s (Lv %d)", tostring(target.Id), target.Level))
+        else
+            State.LastResult = "Ditolak / Gagal: " .. tostring(result)
+            warn(string.format("[Jam Ajaib] Gagal tembak kosan %s: %s", tostring(target.Id), tostring(result)))
+        end
+
+        cb.update()
+        return isSuccess
+    end
+
+    local function startWorker()
+        if workerThread then return end
+        workerThread = task.spawn(function()
+            while State.Running and isScriptRunning do
+                local targets = scanKosan()
+                cb.update()
+
+                -- Cek jumlah penyewa global jika fitur WaitTenant aktif
+                if Config.WaitTenant and typeof(readTenantCount) == "function" then
+                    local gCount = readTenantCount()
+                    if gCount ~= nil and gCount <= 0 then
+                        State.WaitingTenant = true
+                        State.LastResult = "Menunggu penyewa... (0 Penyewa)"
+                        cb.update()
+                        local waitTime = (typeof(AntiDetect) ~= "nil" and AntiDetect.cfg.Enabled)
+                            and AntiDetect.jitterDelay(Config.Interval or 1.5)
+                            or (Config.Interval or 1.5)
+                        task.wait(waitTime)
+                    end
+                end
+
+                local now = os.clock()
+                local activeTargetCount = 0
+
+                for _, t in ipairs(targets) do
+                    if not State.Running or not isScriptRunning then break end
+
+                    -- Cek apakah kosan memiliki penyewa jika WaitTenant aktif
+                    local allowShoot = true
+                    if Config.WaitTenant then
+                        allowShoot = hasTenant(t.Model)
+                    end
+
+                    local key = t.Id or t.Model
+                    if allowShoot and Config.SkipEmpty then
+                        local emptyUntil = State.EmptyUntil[key]
+                        if emptyUntil and os.clock() < emptyUntil then
+                            allowShoot = false -- server bilang kosong, lewati dulu
+                        end
+                    end
+
+                    if allowShoot then
+                        activeTargetCount += 1
+                        State.WaitingTenant = false
+                        local lastShot = State.RecentShots[key]
+                        if not lastShot or (now - lastShot >= Config.CooldownPerRoom) then
+                            -- Tembak jam ajaib ke kosan ini. shootTarget() bersifat SEKUENSIAL:
+                            -- equip -> (opsional) TP -> delay lempar -> InvokeServer (menunggu
+                            -- balasan server) baru fungsi ini lanjut, jadi kosan berikutnya
+                            -- pasti menunggu kosan sebelumnya selesai ditembak lebih dulu.
+                            shootTarget(t)
+
+                            -- Jeda tambahan SETELAH jam ajaib 1 selesai ditembak, sebelum
+                            -- lanjut menembak jam ajaib berikutnya.
+                            local delayTime = (typeof(AntiDetect) ~= "nil" and AntiDetect.cfg.Enabled)
+                                and AntiDetect.jitterDelay(Config.ShootDelay)
+                                or Config.ShootDelay
+                            if delayTime and delayTime > 0 then
+                                State.LastResult = string.format("Jeda %.2fs sebelum kosan berikutnya...", delayTime)
+                                cb.update()
+                                task.wait(delayTime)
+                                if not State.Running or not isScriptRunning then break end
+                            end
+                        end
+                    end
+                end
+
+                if Config.WaitTenant and activeTargetCount == 0 and #targets > 0 then
+                    State.WaitingTenant = true
+                    State.LastResult = "Semua kamar kosong. Menunggu penyewa..."
+                    cb.update()
+                end
+
+                local waitTime = (typeof(AntiDetect) ~= "nil" and AntiDetect.cfg.Enabled)
+                    and AntiDetect.jitterDelay(Config.Interval)
+                    or Config.Interval
+                task.wait(waitTime)
+            end
+            workerThread = nil
+        end)
+    end
+
+    local function stopWorker()
+        State.Running = false
+        State.WaitingTenant = false
+        if workerThread then
+            task.cancel(workerThread)
+            workerThread = nil
+        end
+        State.LastResult = "Stopped"
+        cb.update()
+    end
+
+    return {
+        Config = Config,
+        State = State,
+        cb = cb,
+        hasTenant = hasTenant,
+        scanKosan = scanKosan,
+        shootTarget = shootTarget,
+        startWorker = startWorker,
+        stopWorker = stopWorker,
+        stopAll = stopWorker,
+    }
+end)()
+
 -- Bagian UI di bawah dibungkus satu fungsi agar variabelnya tidak menumpuk di fungsi utama
 -- (batas Lua/Luau: 200 variabel local per fungsi, dan sebagian executor menambah local sendiri).
 local _ = (function()
@@ -4288,6 +5415,7 @@ local TabPlantBtn = createTabPill("🌱  PLANT")
 local TabCleanBtn = createTabPill("🧹  CLEAN")
 local TabTenantBtn = createTabPill("🏠  SEWA")
 local TabAfkBtn   = createTabPill("🛡️  AFK")
+local TabJamBtn   = createTabPill("⏱️  JAM AJAIB")
 local TabTernakBtn = createTabPill("🐑  TERNAK")
 
 -- ========================================================
@@ -4634,11 +5762,15 @@ PlantBtnGrad.Color = ColorSequence.new({
 -- ========================================================
 -- TAB 2: AUTO CLEAN PAGE
 -- ========================================================
-local CleanPage = Instance.new("Frame")
+local CleanPage = Instance.new("ScrollingFrame")
 CleanPage.Name = "CleanPage"
 CleanPage.Size = UDim2.new(1, 0, 1, 0)
 CleanPage.BackgroundTransparency = 1
 CleanPage.Visible = false
+CleanPage.ScrollBarThickness = 3
+CleanPage.ScrollBarImageColor3 = Color3.fromRGB(80, 85, 110)
+CleanPage.CanvasSize = UDim2.new(0, 0, 0, 548)
+CleanPage.BorderSizePixel = 0
 CleanPage.Parent = ContentFrame
 
 -- Card 1: Clean Status & Room
@@ -4846,11 +5978,298 @@ do
     end))
 end
 
+-- Card: Auto Deteksi Kosan Kita (ID kosan otomatis + hanya bersihkan kotoran di kosan sendiri)
+do
+    local kosanCard = createModernCard(CleanPage, 42, 274)
+
+    local kosanLabel = Instance.new("TextLabel")
+    kosanLabel.Size = UDim2.new(1, -90, 0, 16)
+    kosanLabel.Position = UDim2.new(0, 12, 0, 5)
+    kosanLabel.BackgroundTransparency = 1
+    kosanLabel.Font = Enum.Font.GothamBold
+    kosanLabel.Text = "🏠 Auto Deteksi Kosan Kita"
+    kosanLabel.TextColor3 = Color3.fromRGB(230, 230, 245)
+    kosanLabel.TextSize = 10
+    kosanLabel.TextXAlignment = Enum.TextXAlignment.Left
+    kosanLabel.Parent = kosanCard
+
+    local kosanStatus = Instance.new("TextLabel")
+    kosanStatus.Size = UDim2.new(1, -90, 0, 14)
+    kosanStatus.Position = UDim2.new(0, 12, 0, 23)
+    kosanStatus.BackgroundTransparency = 1
+    kosanStatus.Font = Enum.Font.Gotham
+    kosanStatus.Text = ""
+    kosanStatus.TextSize = 9
+    kosanStatus.TextTruncate = Enum.TextTruncate.AtEnd
+    kosanStatus.TextXAlignment = Enum.TextXAlignment.Left
+    kosanStatus.Parent = kosanCard
+
+    local kosanBtn = Instance.new("TextButton")
+    kosanBtn.Name = "AutoKosanBtn"
+    kosanBtn.Size = UDim2.new(0, 60, 0, 22)
+    kosanBtn.Position = UDim2.new(1, -72, 0.5, -11)
+    kosanBtn.BorderSizePixel = 0
+    kosanBtn.Font = Enum.Font.GothamBold
+    kosanBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+    kosanBtn.TextSize = 10
+    kosanBtn.AutoButtonColor = false
+    kosanBtn.Parent = kosanCard
+    Instance.new("UICorner", kosanBtn).CornerRadius = UDim.new(0, 6)
+
+    local function refresh()
+        local on = CleanState.AutoKosan
+        kosanBtn.Text = on and "ON" or "OFF"
+        TweenService:Create(kosanBtn, TWEEN_FAST, {
+            BackgroundColor3 = on and Color3.fromRGB(16, 185, 129) or Color3.fromRGB(45, 48, 65)
+        }):Play()
+
+        if not on then
+            kosanStatus.Text = "Manual: ID dari kotak, kotoran terdekat"
+            kosanStatus.TextColor3 = Color3.fromRGB(140, 145, 165)
+        elseif CleanState.KosanDetected then
+            kosanStatus.Text = "✅ " .. tostring(CleanState.CurrentKosanID) .. " (hanya kosan ini)"
+            kosanStatus.TextColor3 = Color3.fromRGB(110, 235, 160)
+        else
+            kosanStatus.Text = "🔎 Belum ketemu (pakai ID kotak) - cek F9"
+            kosanStatus.TextColor3 = Color3.fromRGB(255, 190, 70)
+        end
+    end
+
+    -- Deteksi sekarang lalu sinkronkan kotak ID + label owner
+    CleanState.DetectNow = function(showLog)
+        local ok = applyDetectedKosan(showLog)
+        if ok then
+            IdInput.Text = CleanState.CurrentKosanID
+            CleanOwnerLabel.Text = string.format("Owner: %s | Room: %s", CleanState.KosanOwner, CleanState.RoomNumber)
+        end
+        refresh()
+        return ok
+    end
+
+    -- Dipanggil kalau ID diketik manual: matikan auto supaya tidak ditimpa
+    CleanState.SetAuto = function(on)
+        CleanState.AutoKosan = on and true or false
+        refresh()
+    end
+
+    table.insert(Connections, kosanBtn.Activated:Connect(function()
+        CleanState.AutoKosan = not CleanState.AutoKosan
+        if CleanState.AutoKosan then
+            CleanState.DetectNow(true)
+        end
+        refresh()
+    end))
+
+    refresh()
+end
+
+-- Card Terpisah: Toggle Auto Acc Penyewa + Toggle ACC Harga + Setting Harga Min/Max (di tab CLEAN)
+do
+    local penyewaCard = createModernCard(CleanPage, 174, 322)
+
+    local function makeMiniSwitch(parent, posY, text)
+        local lbl = Instance.new("TextLabel")
+        lbl.Size = UDim2.new(1, -80, 0, 20)
+        lbl.Position = UDim2.new(0, 12, 0, posY)
+        lbl.BackgroundTransparency = 1
+        lbl.Font = Enum.Font.GothamBold
+        lbl.Text = text
+        lbl.TextColor3 = Color3.fromRGB(230, 230, 245)
+        lbl.TextSize = 9.5
+        lbl.TextTruncate = Enum.TextTruncate.AtEnd
+        lbl.TextXAlignment = Enum.TextXAlignment.Left
+        lbl.Parent = parent
+
+        local btn = Instance.new("TextButton")
+        btn.Size = UDim2.new(0, 56, 0, 20)
+        btn.Position = UDim2.new(1, -68, 0, posY)
+        btn.BorderSizePixel = 0
+        btn.Font = Enum.Font.GothamBold
+        btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+        btn.TextSize = 9.5
+        btn.AutoButtonColor = false
+        btn.Parent = parent
+        Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
+        return lbl, btn
+    end
+
+    local function paintMiniSwitch(btn, on)
+        btn.Text = on and "ON" or "OFF"
+        TweenService:Create(btn, TWEEN_FAST, {
+            BackgroundColor3 = on and Color3.fromRGB(16, 185, 129) or Color3.fromRGB(45, 48, 65)
+        }):Play()
+    end
+
+    -- 1. Toggle terpisah: Auto Acc Penyewa (jalan/stop worker)
+    local autoAccLbl, autoAccBtn = makeMiniSwitch(penyewaCard, 6, "🏠 Auto Acc Penyewa")
+    paintMiniSwitch(autoAccBtn, TenantState.Running)
+
+    table.insert(Connections, autoAccBtn.Activated:Connect(function()
+        TenantState.Running = not TenantState.Running
+        paintMiniSwitch(autoAccBtn, TenantState.Running)
+        if TenantState.Running then
+            startTenantWorker()
+        else
+            stopTenantWorker()
+        end
+        onTenantUpdate()
+    end))
+
+    -- 2. Toggle terpisah: ACC Harga Penyewa (filter rentang harga)
+    local accHargaLbl, accHargaBtn = makeMiniSwitch(penyewaCard, 30, "💰 ACC Harga Penyewa")
+    paintMiniSwitch(accHargaBtn, TenantConfig.PriceFilter)
+
+    -- 3. Toggle terpisah: Tolak / Lewati luar rentang harga
+    local tolakLbl, tolakBtn = makeMiniSwitch(penyewaCard, 54, "❌ Tolak Luar Rentang")
+    paintMiniSwitch(tolakBtn, TenantConfig.RejectOutOfRange)
+
+    table.insert(Connections, tolakBtn.Activated:Connect(function()
+        TenantConfig.RejectOutOfRange = not TenantConfig.RejectOutOfRange
+        paintMiniSwitch(tolakBtn, TenantConfig.RejectOutOfRange)
+    end))
+
+    -- Input Harga Min & Max (satuan juta)
+    local function makePriceInput(posX, labelText, defaultVal)
+        local lbl = Instance.new("TextLabel")
+        lbl.Size = UDim2.new(0.5, -18, 0, 12)
+        lbl.Position = UDim2.new(posX, posX == 0 and 12 or 6, 0, 80)
+        lbl.BackgroundTransparency = 1
+        lbl.Font = Enum.Font.GothamBold
+        lbl.Text = labelText
+        lbl.TextColor3 = Color3.fromRGB(99, 102, 241)
+        lbl.TextSize = 8
+        lbl.TextXAlignment = Enum.TextXAlignment.Left
+        lbl.Parent = penyewaCard
+
+        local box = Instance.new("TextBox")
+        box.Size = UDim2.new(0.5, -18, 0, 22)
+        box.Position = UDim2.new(posX, posX == 0 and 12 or 6, 0, 93)
+        box.BackgroundColor3 = Color3.fromRGB(15, 16, 24)
+        box.BorderSizePixel = 0
+        box.TextColor3 = Color3.fromRGB(240, 240, 250)
+        box.Text = tostring(defaultVal)
+        box.PlaceholderText = "juta"
+        box.PlaceholderColor3 = Color3.fromRGB(100, 105, 125)
+        box.Font = Enum.Font.Gotham
+        box.TextSize = 9.5
+        box.ClearTextOnFocus = false
+        box.Parent = penyewaCard
+        Instance.new("UICorner", box).CornerRadius = UDim.new(0, 5)
+        local st = Instance.new("UIStroke", box)
+        st.Color = Color3.fromRGB(42, 46, 66)
+        st.Thickness = 1
+
+        table.insert(Connections, box.Focused:Connect(function()
+            TweenService:Create(st, TWEEN_FAST, { Color = Color3.fromRGB(99, 102, 241) }):Play()
+        end))
+        table.insert(Connections, box.FocusLost:Connect(function()
+            TweenService:Create(st, TWEEN_FAST, { Color = Color3.fromRGB(42, 46, 66) }):Play()
+        end))
+        return box
+    end
+
+    local minJutaBox = makePriceInput(0, "HARGA MIN (JUTA):", TenantConfig.MinPrice / 1000000)
+    local maxJutaBox = makePriceInput(0.5, "HARGA MAX (JUTA):", TenantConfig.MaxPrice == math.huge and "" or (TenantConfig.MaxPrice / 1000000))
+    maxJutaBox.PlaceholderText = "kosong = ∞"
+
+    local statusHargaLbl = Instance.new("TextLabel")
+    statusHargaLbl.Size = UDim2.new(1, -24, 0, 14)
+    statusHargaLbl.Position = UDim2.new(0, 12, 0, 152)
+    statusHargaLbl.BackgroundTransparency = 1
+    statusHargaLbl.Font = Enum.Font.Gotham
+    statusHargaLbl.Text = TenantState.PriceStatus
+    statusHargaLbl.TextColor3 = Color3.fromRGB(140, 145, 165)
+    statusHargaLbl.TextSize = 8.5
+    statusHargaLbl.TextTruncate = Enum.TextTruncate.AtEnd
+    statusHargaLbl.TextXAlignment = Enum.TextXAlignment.Left
+    statusHargaLbl.Parent = penyewaCard
+
+    local function refreshHargaUI()
+        minJutaBox.Text = tostring(TenantConfig.MinPrice / 1000000)
+        maxJutaBox.Text = TenantConfig.MaxPrice == math.huge and "" or tostring(TenantConfig.MaxPrice / 1000000)
+        if TenantConfig.PriceFilter then
+            TenantState.PriceStatus = string.format(
+                "Rentang: %s - %s",
+                TenantPrice.fmt(TenantConfig.MinPrice),
+                TenantPrice.fmt(TenantConfig.MaxPrice)
+            )
+        else
+            TenantState.PriceStatus = "Filter harga OFF (terima semua)"
+        end
+        statusHargaLbl.Text = TenantState.PriceStatus
+    end
+
+    local function applyHargaInput()
+        local lo = tonumber((string.gsub(string.lower(minJutaBox.Text), "[^%d%.]", "")))
+        local hiText = string.gsub(string.lower(maxJutaBox.Text), "[^%d%.]", "")
+        local hi = tonumber(hiText)
+        if lo then TenantConfig.MinPrice = math.max(0, lo) * 1000000 end
+        if hiText == "" or (hi and hi <= 0) then
+            TenantConfig.MaxPrice = math.huge
+        elseif hi then
+            TenantConfig.MaxPrice = hi * 1000000
+        end
+        if TenantConfig.MinPrice > TenantConfig.MaxPrice then
+            TenantConfig.MinPrice, TenantConfig.MaxPrice = TenantConfig.MaxPrice, TenantConfig.MinPrice
+        end
+        refreshHargaUI()
+        onTenantUpdate()
+    end
+
+    table.insert(Connections, minJutaBox.FocusLost:Connect(applyHargaInput))
+    table.insert(Connections, maxJutaBox.FocusLost:Connect(applyHargaInput))
+
+    -- Preset rentang cepat (juta)
+    local presets = {
+        { "20-40", 20, 40 },
+        { "40-70", 40, 70 },
+        { "60-80", 60, 80 },
+        { "80+", 80, nil },
+    }
+    for i, pr in ipairs(presets) do
+        local pBtn = Instance.new("TextButton")
+        pBtn.Size = UDim2.new(0.25, -9, 0, 22)
+        pBtn.Position = UDim2.new((i - 1) * 0.25, 6, 0, 122)
+        pBtn.BackgroundColor3 = Color3.fromRGB(38, 42, 62)
+        pBtn.BorderSizePixel = 0
+        pBtn.Font = Enum.Font.GothamBold
+        pBtn.Text = pr[1] .. " jt"
+        pBtn.TextColor3 = Color3.fromRGB(220, 224, 245)
+        pBtn.TextSize = 9
+        pBtn.AutoButtonColor = false
+        pBtn.Parent = penyewaCard
+        Instance.new("UICorner", pBtn).CornerRadius = UDim.new(0, 6)
+
+        table.insert(Connections, pBtn.Activated:Connect(function()
+            TenantConfig.MinPrice = pr[2] * 1000000
+            TenantConfig.MaxPrice = pr[3] and (pr[3] * 1000000) or math.huge
+            refreshHargaUI()
+            onTenantUpdate()
+        end))
+    end
+
+    table.insert(Connections, accHargaBtn.Activated:Connect(function()
+        TenantConfig.PriceFilter = not TenantConfig.PriceFilter
+        paintMiniSwitch(accHargaBtn, TenantConfig.PriceFilter)
+        refreshHargaUI()
+        onTenantUpdate()
+    end))
+
+    local prevUpdate = onTenantUpdate
+    onTenantUpdate = function()
+        if prevUpdate then prevUpdate() end
+        if autoAccBtn.Parent then paintMiniSwitch(autoAccBtn, TenantState.Running) end
+        if accHargaBtn.Parent then paintMiniSwitch(accHargaBtn, TenantConfig.PriceFilter) end
+        if tolakBtn.Parent then paintMiniSwitch(tolakBtn, TenantConfig.RejectOutOfRange) end
+        if statusHargaLbl.Parent then statusHargaLbl.Text = TenantState.PriceStatus end
+    end
+end
+
 -- Toggle Auto Clean Hero Button
 local ToggleCleanBtn = Instance.new("TextButton")
 ToggleCleanBtn.Name = "ToggleCleanBtn"
 ToggleCleanBtn.Size = UDim2.new(1, 0, 0, 42)
-ToggleCleanBtn.Position = UDim2.new(0, 0, 1, -44)
+ToggleCleanBtn.Position = UDim2.new(0, 0, 0, 502)
 ToggleCleanBtn.BackgroundColor3 = Color3.fromRGB(180, 15, 35)
 ToggleCleanBtn.BorderSizePixel = 0
 ToggleCleanBtn.Font = Enum.Font.GothamBold
@@ -4964,6 +6383,126 @@ AfkBtnGrad.Rotation = 45
 AfkBtnGrad.Color = ColorSequence.new({
     ColorSequenceKeypoint.new(0, Color3.fromRGB(244, 63, 94)),
     ColorSequenceKeypoint.new(1, Color3.fromRGB(225, 29, 72))
+})
+
+
+-- ========================================================
+-- TAB: AUTO LEMPAR JAM AJAIB
+-- ========================================================
+local JamPage = Instance.new("Frame")
+JamPage.Name = "JamPage"
+JamPage.Size = UDim2.new(1, 0, 1, 0)
+JamPage.BackgroundTransparency = 1
+JamPage.Visible = false
+JamPage.Parent = ContentFrame
+
+local JamStatusCard = createModernCard(JamPage, 58, 0)
+local JamIcon = Instance.new("TextLabel")
+JamIcon.Size = UDim2.new(0, 26, 0, 26)
+JamIcon.Position = UDim2.new(0, 12, 0.5, -13)
+JamIcon.BackgroundTransparency = 1
+JamIcon.Font = Enum.Font.GothamBold
+JamIcon.Text = "⏱️"
+JamIcon.TextSize = 17
+JamIcon.Parent = JamStatusCard
+
+local JamTitle = Instance.new("TextLabel")
+JamTitle.Size = UDim2.new(1, -125, 0, 17)
+JamTitle.Position = UDim2.new(0, 44, 0, 8)
+JamTitle.BackgroundTransparency = 1
+JamTitle.Font = Enum.Font.GothamBold
+JamTitle.Text = "Auto Lempar Jam Ajaib"
+JamTitle.TextColor3 = Color3.fromRGB(240, 240, 250)
+JamTitle.TextSize = 11
+JamTitle.TextXAlignment = Enum.TextXAlignment.Left
+JamTitle.Parent = JamStatusCard
+
+local JamSubStatus = Instance.new("TextLabel")
+JamSubStatus.Name = "JamSubStatus"
+JamSubStatus.Size = UDim2.new(1, -125, 0, 25)
+JamSubStatus.Position = UDim2.new(0, 44, 0, 26)
+JamSubStatus.BackgroundTransparency = 1
+JamSubStatus.Font = Enum.Font.Gotham
+JamSubStatus.Text = JamAjaibHub.State.LastResult
+JamSubStatus.TextColor3 = Color3.fromRGB(150, 155, 175)
+JamSubStatus.TextSize = 9
+JamSubStatus.TextWrapped = true
+JamSubStatus.TextXAlignment = Enum.TextXAlignment.Left
+JamSubStatus.Parent = JamStatusCard
+
+local JamBadge = Instance.new("Frame")
+JamBadge.Size = UDim2.new(0, 68, 0, 22)
+JamBadge.Position = UDim2.new(1, -78, 0.5, -11)
+JamBadge.BackgroundColor3 = Color3.fromRGB(20, 45, 35)
+JamBadge.BorderSizePixel = 0
+JamBadge.Parent = JamStatusCard
+Instance.new("UICorner", JamBadge).CornerRadius = UDim.new(0, 6)
+
+local JamBadgeText = Instance.new("TextLabel")
+JamBadgeText.Size = UDim2.new(1, 0, 1, 0)
+JamBadgeText.BackgroundTransparency = 1
+JamBadgeText.Font = Enum.Font.GothamBold
+JamBadgeText.Text = "● ACTIVE"
+JamBadgeText.TextColor3 = Color3.fromRGB(52, 211, 153)
+JamBadgeText.TextSize = 9
+JamBadgeText.Parent = JamBadge
+
+local JamInfoCard = createModernCard(JamPage, 52, 66)
+local JamInfoText = Instance.new("TextLabel")
+JamInfoText.Size = UDim2.new(1, -20, 1, -8)
+JamInfoText.Position = UDim2.new(0, 10, 0, 4)
+JamInfoText.BackgroundTransparency = 1
+JamInfoText.Font = Enum.Font.Gotham
+JamInfoText.Text = "Target kosan Level 9 & 10 milik sendiri. Auto equip tanpa teleport, deteksi penyewa, cooldown, dan lewati kamar kosong."
+JamInfoText.TextColor3 = Color3.fromRGB(150, 155, 175)
+JamInfoText.TextSize = 9
+JamInfoText.TextWrapped = true
+JamInfoText.Parent = JamInfoCard
+
+local JamDelayCard = createModernCard(JamPage, 54, 126)
+local JamDelayLabel = Instance.new("TextLabel")
+JamDelayLabel.Size = UDim2.new(0.55, -12, 0, 18)
+JamDelayLabel.Position = UDim2.new(0, 12, 0, 7)
+JamDelayLabel.BackgroundTransparency = 1
+JamDelayLabel.Font = Enum.Font.GothamBold
+JamDelayLabel.Text = "Jeda lempar (detik)"
+JamDelayLabel.TextColor3 = Color3.fromRGB(225, 220, 235)
+JamDelayLabel.TextSize = 10
+JamDelayLabel.TextXAlignment = Enum.TextXAlignment.Left
+JamDelayLabel.Parent = JamDelayCard
+
+local JamDelayInput = Instance.new("TextBox")
+JamDelayInput.Size = UDim2.new(0, 88, 0, 30)
+JamDelayInput.Position = UDim2.new(1, -100, 0.5, -15)
+JamDelayInput.BackgroundColor3 = Color3.fromRGB(12, 6, 20)
+JamDelayInput.BorderSizePixel = 0
+JamDelayInput.Font = Enum.Font.GothamBold
+JamDelayInput.Text = tostring(JamDelay)
+JamDelayInput.TextColor3 = Color3.fromRGB(255, 230, 235)
+JamDelayInput.TextSize = 11
+JamDelayInput.ClearTextOnFocus = false
+JamDelayInput.Parent = JamDelayCard
+Instance.new("UICorner", JamDelayInput).CornerRadius = UDim.new(0, 6)
+
+local ToggleJamBtn = Instance.new("TextButton")
+ToggleJamBtn.Name = "ToggleJamBtn"
+ToggleJamBtn.Size = UDim2.new(1, 0, 0, 42)
+ToggleJamBtn.Position = UDim2.new(0, 0, 1, -44)
+ToggleJamBtn.BackgroundColor3 = Color3.fromRGB(20, 120, 80)
+ToggleJamBtn.BorderSizePixel = 0
+ToggleJamBtn.Font = Enum.Font.GothamBold
+ToggleJamBtn.Text = "■  STOP AUTO LEMPAR JAM"
+ToggleJamBtn.TextColor3 = Color3.fromRGB(235, 255, 245)
+ToggleJamBtn.TextSize = 11
+ToggleJamBtn.AutoButtonColor = false
+ToggleJamBtn.Parent = JamPage
+Instance.new("UICorner", ToggleJamBtn).CornerRadius = UDim.new(0, 10)
+
+local JamBtnGrad = Instance.new("UIGradient", ToggleJamBtn)
+JamBtnGrad.Rotation = 45
+JamBtnGrad.Color = ColorSequence.new({
+    ColorSequenceKeypoint.new(0, Color3.fromRGB(52, 211, 153)),
+    ColorSequenceKeypoint.new(1, Color3.fromRGB(16, 135, 95))
 })
 
 -- Helper tombol START/STOP besar (dipakai tab Penyewa)
@@ -5087,11 +6626,180 @@ do
     info.TextWrapped = true
     info.Parent = infoCard
 
+    -- Card: Filter Harga (ON/OFF + status)
+    local filterCard = createModernCard(TenantPage, 42, 108)
+    local filterLabel = Instance.new("TextLabel")
+    filterLabel.Size = UDim2.new(1, -90, 0, 16)
+    filterLabel.Position = UDim2.new(0, 12, 0, 5)
+    filterLabel.BackgroundTransparency = 1
+    filterLabel.Font = Enum.Font.GothamBold
+    filterLabel.Text = "💰 Filter Harga Sewa"
+    filterLabel.TextColor3 = Color3.fromRGB(230, 230, 245)
+    filterLabel.TextSize = 10
+    filterLabel.TextXAlignment = Enum.TextXAlignment.Left
+    filterLabel.Parent = filterCard
+
+    local priceStatus = Instance.new("TextLabel")
+    priceStatus.Size = UDim2.new(1, -90, 0, 14)
+    priceStatus.Position = UDim2.new(0, 12, 0, 23)
+    priceStatus.BackgroundTransparency = 1
+    priceStatus.Font = Enum.Font.Gotham
+    priceStatus.Text = TenantState.PriceStatus
+    priceStatus.TextColor3 = Color3.fromRGB(140, 145, 165)
+    priceStatus.TextSize = 9
+    priceStatus.TextTruncate = Enum.TextTruncate.AtEnd
+    priceStatus.TextXAlignment = Enum.TextXAlignment.Left
+    priceStatus.Parent = filterCard
+
+    local function makeOnOff(parent, yScale)
+        local b = Instance.new("TextButton")
+        b.Size = UDim2.new(0, 60, 0, 22)
+        b.Position = UDim2.new(1, -72, 0.5, -11)
+        b.BorderSizePixel = 0
+        b.Font = Enum.Font.GothamBold
+        b.TextColor3 = Color3.fromRGB(255, 255, 255)
+        b.TextSize = 10
+        b.AutoButtonColor = false
+        b.Parent = parent
+        Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
+        return b
+    end
+    local function paintOnOff(b, on)
+        b.Text = on and "ON" or "OFF"
+        TweenService:Create(b, TWEEN_FAST, {
+            BackgroundColor3 = on and Color3.fromRGB(16, 185, 129) or Color3.fromRGB(45, 48, 65)
+        }):Play()
+    end
+
+    local filterBtn = makeOnOff(filterCard)
+    paintOnOff(filterBtn, TenantConfig.PriceFilter)
+    table.insert(Connections, filterBtn.Activated:Connect(function()
+        TenantConfig.PriceFilter = not TenantConfig.PriceFilter
+        paintOnOff(filterBtn, TenantConfig.PriceFilter)
+        TenantState.PriceStatus = TenantConfig.PriceFilter and "Filter harga aktif" or "Filter mati: semua penyewa diterima"
+        onTenantUpdate()
+    end))
+
+    -- Card: input Min / Max (satuan juta)
+    local rangeCard = createModernCard(TenantPage, 52, 156)
+    local function makeRangeBox(posX, widthScale, labelText, defaultJuta)
+        local lbl = Instance.new("TextLabel")
+        lbl.Size = UDim2.new(0.5, -18, 0, 12)
+        lbl.Position = UDim2.new(posX, posX == 0 and 12 or 6, 0, 5)
+        lbl.BackgroundTransparency = 1
+        lbl.Font = Enum.Font.GothamBold
+        lbl.Text = labelText
+        lbl.TextColor3 = Color3.fromRGB(99, 102, 241)
+        lbl.TextSize = 8
+        lbl.TextXAlignment = Enum.TextXAlignment.Left
+        lbl.Parent = rangeCard
+
+        local box = Instance.new("TextBox")
+        box.Size = UDim2.new(0.5, -18, 0, 24)
+        box.Position = UDim2.new(posX, posX == 0 and 12 or 6, 0, 20)
+        box.BackgroundColor3 = Color3.fromRGB(15, 16, 24)
+        box.BorderSizePixel = 0
+        box.TextColor3 = Color3.fromRGB(240, 240, 250)
+        box.Text = tostring(defaultJuta)
+        box.PlaceholderText = "juta"
+        box.PlaceholderColor3 = Color3.fromRGB(100, 105, 125)
+        box.Font = Enum.Font.Gotham
+        box.TextSize = 10
+        box.ClearTextOnFocus = false
+        box.Parent = rangeCard
+        Instance.new("UICorner", box).CornerRadius = UDim.new(0, 5)
+        local st = Instance.new("UIStroke", box)
+        st.Color = Color3.fromRGB(42, 46, 66)
+        st.Thickness = 1
+        table.insert(Connections, box.Focused:Connect(function()
+            TweenService:Create(st, TWEEN_FAST, { Color = Color3.fromRGB(99, 102, 241) }):Play()
+        end))
+        table.insert(Connections, box.FocusLost:Connect(function()
+            TweenService:Create(st, TWEEN_FAST, { Color = Color3.fromRGB(42, 46, 66) }):Play()
+        end))
+        return box
+    end
+    local minBox = makeRangeBox(0, 0.5, "HARGA MIN (JUTA):", TenantConfig.MinPrice / 1000000)
+    local maxBox = makeRangeBox(0.5, 0.5, "HARGA MAX (JUTA):", TenantConfig.MaxPrice / 1000000)
+
+    maxBox.PlaceholderText = "kosong = tanpa batas"
+
+    local function refreshRange()
+        minBox.Text = tostring(TenantConfig.MinPrice / 1000000)
+        maxBox.Text = TenantConfig.MaxPrice == math.huge and "" or tostring(TenantConfig.MaxPrice / 1000000)
+        TenantState.PriceStatus = string.format("Rentang: %s - %s", TenantPrice.fmt(TenantConfig.MinPrice), TenantPrice.fmt(TenantConfig.MaxPrice))
+        onTenantUpdate()
+    end
+
+    -- Min/Max dari kotak (satuan juta). Max kosong atau 0 = tanpa batas atas.
+    local function applyRange()
+        local lo = tonumber((string.gsub(string.lower(minBox.Text), "[^%d%.]", "")))
+        local hiText = string.gsub(string.lower(maxBox.Text), "[^%d%.]", "")
+        local hi = tonumber(hiText)
+        if lo then TenantConfig.MinPrice = math.max(0, lo) * 1000000 end
+        if hiText == "" or (hi and hi <= 0) then
+            TenantConfig.MaxPrice = math.huge
+        elseif hi then
+            TenantConfig.MaxPrice = hi * 1000000
+        end
+        if TenantConfig.MinPrice > TenantConfig.MaxPrice then
+            TenantConfig.MinPrice, TenantConfig.MaxPrice = TenantConfig.MaxPrice, TenantConfig.MinPrice
+        end
+        refreshRange()
+    end
+    table.insert(Connections, minBox.FocusLost:Connect(applyRange))
+    table.insert(Connections, maxBox.FocusLost:Connect(applyRange))
+
+    -- Card: tolak yang di luar rentang
+    local rejectCard = createModernCard(TenantPage, 36, 214)
+    local rejectLabel = Instance.new("TextLabel")
+    rejectLabel.Size = UDim2.new(1, -90, 1, 0)
+    rejectLabel.Position = UDim2.new(0, 12, 0, 0)
+    rejectLabel.BackgroundTransparency = 1
+    rejectLabel.Font = Enum.Font.GothamBold
+    rejectLabel.Text = "❌ Tolak yang di luar rentang"
+    rejectLabel.TextColor3 = Color3.fromRGB(230, 230, 245)
+    rejectLabel.TextSize = 10
+    rejectLabel.TextXAlignment = Enum.TextXAlignment.Left
+    rejectLabel.Parent = rejectCard
+    local rejectBtn = makeOnOff(rejectCard)
+    paintOnOff(rejectBtn, TenantConfig.RejectOutOfRange)
+    table.insert(Connections, rejectBtn.Activated:Connect(function()
+        TenantConfig.RejectOutOfRange = not TenantConfig.RejectOutOfRange
+        paintOnOff(rejectBtn, TenantConfig.RejectOutOfRange)
+    end))
+
+    -- Card: preset rentang cepat (juta)
+    local presetCard = createModernCard(TenantPage, 38, 256)
+    local presets = {
+        { "20-40", 20, 40 }, { "40-70", 40, 70 }, { "60-80", 60, 80 }, { "80+", 80, nil },
+    }
+    for i, pr in ipairs(presets) do
+        local b = Instance.new("TextButton")
+        b.Size = UDim2.new(0.25, -9, 0, 24)
+        b.Position = UDim2.new((i - 1) * 0.25, 6 + (i == 1 and 0 or 0), 0.5, -12)
+        b.BackgroundColor3 = Color3.fromRGB(38, 42, 62)
+        b.BorderSizePixel = 0
+        b.Font = Enum.Font.GothamBold
+        b.Text = pr[1] .. " jt"
+        b.TextColor3 = Color3.fromRGB(220, 224, 245)
+        b.TextSize = 9
+        b.AutoButtonColor = false
+        b.Parent = presetCard
+        Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
+        table.insert(Connections, b.Activated:Connect(function()
+            TenantConfig.MinPrice = pr[2] * 1000000
+            TenantConfig.MaxPrice = pr[3] and pr[3] * 1000000 or math.huge
+            refreshRange()
+        end))
+    end
+
     local toggleBtn, toggleGrad = createHeroToggle(TenantPage, "ToggleTenantBtn", "▶  START AUTO ACC PENYEWA", -92)
     local spinBtn, spinGrad = createHeroToggle(TenantPage, "ToggleSpinBtn", "▶  START AUTO SPIN (SAAT 10 PENYEWA)", -44)
 
     onTenantUpdate = function()
         sub.Text = string.format("Diterima: %d | Req: %d | Spin: %d", TenantState.AcceptCount, TenantState.CallCount, TenantState.SpinCount)
+        priceStatus.Text = TenantState.PriceStatus
         if TenantState.DetectedTenants ~= nil then
             info.Text = string.format("Penyewa: %d/%d (%s)\nSpin otomatis saat penyewa sudah %d",
                 TenantState.DetectedTenants, TenantConfig.SpinAt, TenantState.DetectSource, TenantConfig.SpinAt)
@@ -5152,6 +6860,7 @@ do
     -- Nyala otomatis saat skrip dimuat: Auto Acc Penyewa + Auto Spin gratis (x10)
     toggleTenantAcc()
     toggleAutoSpin()
+    onTenantUpdate()
 end
 
 -- ========================================================
@@ -5251,7 +6960,7 @@ local GoatDungAuto = (function()
     return { State = State, start = start, stop = stop }
 end)()
 
--- TERNAK PAGE (TRAKTOR, KOTORAN, RUTE PLOT 8 & PAKAN)
+-- TERNAK PAGE (TRAKTOR, KOTORAN, KAMBING)
 -- ========================================================
 local TernakPage = Instance.new("ScrollingFrame")
 TernakPage.Name = "TernakPage"
@@ -5260,7 +6969,7 @@ TernakPage.BackgroundTransparency = 1
 TernakPage.Visible = false
 TernakPage.ScrollBarThickness = 3
 TernakPage.ScrollBarImageColor3 = Color3.fromRGB(80, 85, 110)
-TernakPage.CanvasSize = UDim2.new(0, 0, 0, 500)
+TernakPage.CanvasSize = UDim2.new(0, 0, 0, 290)
 TernakPage.BorderSizePixel = 0
 TernakPage.Parent = ContentFrame
 
@@ -5272,11 +6981,6 @@ local function buildTernakPage()
     local startTraktorSpawnWorker, stopTraktorSpawnWorker = H.startTraktorSpawnWorker, H.stopTraktorSpawnWorker
     local startTraktorDriveWorker, stopTraktorDriveWorker = H.startTraktorDriveWorker, H.stopTraktorDriveWorker
     local DungState, startDungWorker, stopDungWorker = H.DungState, H.startDungWorker, H.stopDungWorker
-    local RouteConfig, RouteState = H.RouteConfig, H.RouteState
-    local startRouteWorker, stopRouteWorker = H.startRouteWorker, H.stopRouteWorker
-    local toggleRouteProfile = H.toggleRouteProfile
-    local PakanConfig, PakanState = H.PakanConfig, H.PakanState
-    local startPakanWorker, stopPakanWorker = H.startPakanWorker, H.stopPakanWorker
 
     -- Card: tombol terpisah Auto Spawn Traktor & Auto Mengemudi
     local traktorCard = createModernCard(TernakPage, 76, 0)
@@ -5565,212 +7269,8 @@ local function buildTernakPage()
         end
     end))
 
-    -- Card: Rute Plot 8 (Kandang_1 .. Kandang_8)
-    local plot8Card = createModernCard(TernakPage, 76, 216)
-    local prof2 = RouteConfig.Profiles[1]
-
-    local plot8Lbl = Instance.new("TextLabel")
-    plot8Lbl.Size = UDim2.new(1, -76, 0, 20)
-    plot8Lbl.Position = UDim2.new(0, 10, 0, 4)
-    plot8Lbl.BackgroundTransparency = 1
-    plot8Lbl.Font = Enum.Font.GothamBold
-    plot8Lbl.Text = "🛞 Rute Plot 8"
-    plot8Lbl.TextColor3 = Color3.fromRGB(230, 230, 245)
-    plot8Lbl.TextSize = 9
-    plot8Lbl.TextTruncate = Enum.TextTruncate.AtEnd
-    plot8Lbl.TextXAlignment = Enum.TextXAlignment.Left
-    plot8Lbl.Parent = plot8Card
-
-    local plot8Btn = Instance.new("TextButton")
-    plot8Btn.Size = UDim2.new(0, 44, 0, 20)
-    plot8Btn.Position = UDim2.new(1, -54, 0, 4)
-    plot8Btn.BackgroundColor3 = Color3.fromRGB(45, 48, 65)
-    plot8Btn.BorderSizePixel = 0
-    plot8Btn.Font = Enum.Font.GothamBold
-    plot8Btn.Text = "OFF"
-    plot8Btn.TextColor3 = Color3.fromRGB(255, 255, 255)
-    plot8Btn.TextSize = 9
-    plot8Btn.AutoButtonColor = false
-    plot8Btn.Parent = plot8Card
-    Instance.new("UICorner", plot8Btn).CornerRadius = UDim.new(0, 6)
-
-    -- Pilihan Kandang 1..8 (2 baris x 4 kolom)
-    for i, kName in ipairs(prof2.KandangNames) do
-        local col = (i - 1) % 4
-        local row = math.floor((i - 1) / 4)
-
-        local kBtn = Instance.new("TextButton")
-        kBtn.Size = UDim2.new(0.25, -8, 0, 20)
-        kBtn.Position = UDim2.new(col * 0.25, 5, 0, 28 + row * 24)
-        kBtn.BorderSizePixel = 0
-        kBtn.Font = Enum.Font.GothamBold
-        kBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-        kBtn.TextSize = 9
-        kBtn.AutoButtonColor = false
-        kBtn.Parent = plot8Card
-        Instance.new("UICorner", kBtn).CornerRadius = UDim.new(0, 6)
-
-        local function paintKandang8()
-            local on = prof2.KandangSelected[i]
-            kBtn.BackgroundColor3 = on and Color3.fromRGB(16, 185, 129) or Color3.fromRGB(45, 48, 65)
-            kBtn.Text = (on and "✔ " or "") .. string.gsub(kName, "_", " ")
-        end
-        paintKandang8()
-
-        table.insert(Connections, kBtn.Activated:Connect(function()
-            prof2.KandangSelected[i] = not prof2.KandangSelected[i]
-            paintKandang8()
-            if RouteState.Profile == 1 then
-                RouteState.KandangPos = nil
-                RouteState.Finished = false
-                RouteState.NeedInit = true
-            end
-        end))
-    end
-
-    -- Card: Rute Pakan (palung_1 -> palung_2): traktor ke tempat pakan lalu kasih pakan
-    local pakanCard = createModernCard(TernakPage, 54, 298)
-    local profPakan = RouteConfig.Profiles[2]
-
-    local pakanRouteLbl = Instance.new("TextLabel")
-    pakanRouteLbl.Size = UDim2.new(1, -76, 0, 20)
-    pakanRouteLbl.Position = UDim2.new(0, 10, 0, 4)
-    pakanRouteLbl.BackgroundTransparency = 1
-    pakanRouteLbl.Font = Enum.Font.GothamBold
-    pakanRouteLbl.Text = "🌾 Rute Pakan (palung_1 → palung_2)"
-    pakanRouteLbl.TextColor3 = Color3.fromRGB(230, 230, 245)
-    pakanRouteLbl.TextSize = 9
-    pakanRouteLbl.TextTruncate = Enum.TextTruncate.AtEnd
-    pakanRouteLbl.TextXAlignment = Enum.TextXAlignment.Left
-    pakanRouteLbl.Parent = pakanCard
-
-    local pakanRouteBtn = Instance.new("TextButton")
-    pakanRouteBtn.Size = UDim2.new(0, 44, 0, 20)
-    pakanRouteBtn.Position = UDim2.new(1, -54, 0, 4)
-    pakanRouteBtn.BackgroundColor3 = Color3.fromRGB(45, 48, 65)
-    pakanRouteBtn.BorderSizePixel = 0
-    pakanRouteBtn.Font = Enum.Font.GothamBold
-    pakanRouteBtn.Text = "OFF"
-    pakanRouteBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-    pakanRouteBtn.TextSize = 9
-    pakanRouteBtn.AutoButtonColor = false
-    pakanRouteBtn.Parent = pakanCard
-    Instance.new("UICorner", pakanRouteBtn).CornerRadius = UDim.new(0, 6)
-
-    -- Pilihan palung 1 / palung 2
-    for i, kName in ipairs(profPakan.KandangNames) do
-        local kBtn = Instance.new("TextButton")
-        kBtn.Size = UDim2.new(0.5, -8, 0, 20)
-        kBtn.Position = UDim2.new((i - 1) * 0.5, 5, 0, 28)
-        kBtn.BorderSizePixel = 0
-        kBtn.Font = Enum.Font.GothamBold
-        kBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-        kBtn.TextSize = 9
-        kBtn.AutoButtonColor = false
-        kBtn.Parent = pakanCard
-        Instance.new("UICorner", kBtn).CornerRadius = UDim.new(0, 6)
-
-        local function paintPalung()
-            local on = profPakan.KandangSelected[i]
-            kBtn.BackgroundColor3 = on and Color3.fromRGB(16, 185, 129) or Color3.fromRGB(45, 48, 65)
-            kBtn.Text = (on and "✔ " or "") .. string.gsub(kName, "_", " ")
-        end
-        paintPalung()
-
-        table.insert(Connections, kBtn.Activated:Connect(function()
-            profPakan.KandangSelected[i] = not profPakan.KandangSelected[i]
-            paintPalung()
-            if RouteState.Profile == 2 then
-                RouteState.KandangPos = nil
-                RouteState.Finished = false
-                RouteState.NeedInit = true
-            end
-        end))
-    end
-
-    -- Card: Auto Kasih Pakan berkala (IsiPakan(1) lalu IsiPakan(2), tanpa pindah posisi)
-    local feedCard = createModernCard(TernakPage, 56, 358)
-
-    local feedLbl = Instance.new("TextLabel")
-    feedLbl.Size = UDim2.new(1, -76, 0, 20)
-    feedLbl.Position = UDim2.new(0, 10, 0, 4)
-    feedLbl.BackgroundTransparency = 1
-    feedLbl.Font = Enum.Font.GothamBold
-    feedLbl.Text = "🌾 Auto Kasih Pakan (berkala)"
-    feedLbl.TextColor3 = Color3.fromRGB(230, 230, 245)
-    feedLbl.TextSize = 9
-    feedLbl.TextTruncate = Enum.TextTruncate.AtEnd
-    feedLbl.TextXAlignment = Enum.TextXAlignment.Left
-    feedLbl.Parent = feedCard
-
-    local feedBtn = Instance.new("TextButton")
-    feedBtn.Size = UDim2.new(0, 44, 0, 20)
-    feedBtn.Position = UDim2.new(1, -54, 0, 4)
-    feedBtn.BackgroundColor3 = Color3.fromRGB(45, 48, 65)
-    feedBtn.BorderSizePixel = 0
-    feedBtn.Font = Enum.Font.GothamBold
-    feedBtn.Text = "OFF"
-    feedBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-    feedBtn.TextSize = 9
-    feedBtn.AutoButtonColor = false
-    feedBtn.Parent = feedCard
-    Instance.new("UICorner", feedBtn).CornerRadius = UDim.new(0, 6)
-
-    -- Sakelar terpisah: Tunggu Habis Baru Isi (berlaku untuk Rute Pakan dan Auto Kasih Pakan)
-    local waitLbl = Instance.new("TextLabel")
-    waitLbl.Size = UDim2.new(1, -76, 0, 20)
-    waitLbl.Position = UDim2.new(0, 10, 0, 30)
-    waitLbl.BackgroundTransparency = 1
-    waitLbl.Font = Enum.Font.GothamBold
-    waitLbl.Text = "⏳ Tunggu Habis Baru Isi"
-    waitLbl.TextColor3 = Color3.fromRGB(230, 230, 245)
-    waitLbl.TextSize = 9
-    waitLbl.TextTruncate = Enum.TextTruncate.AtEnd
-    waitLbl.TextXAlignment = Enum.TextXAlignment.Left
-    waitLbl.Parent = feedCard
-
-    local waitBtn = Instance.new("TextButton")
-    waitBtn.Size = UDim2.new(0, 44, 0, 20)
-    waitBtn.Position = UDim2.new(1, -54, 0, 30)
-    waitBtn.BackgroundColor3 = Color3.fromRGB(45, 48, 65)
-    waitBtn.BorderSizePixel = 0
-    waitBtn.Font = Enum.Font.GothamBold
-    waitBtn.Text = "OFF"
-    waitBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-    waitBtn.TextSize = 9
-    waitBtn.AutoButtonColor = false
-    waitBtn.Parent = feedCard
-    Instance.new("UICorner", waitBtn).CornerRadius = UDim.new(0, 6)
-    paintSwitch(waitBtn, PakanConfig.WaitUntilEmpty)
-
-    local function statusWord(s)
-        if s == "empty" then return "kosong" elseif s == "filled" then return "terisi" end
-        return "?"
-    end
-
-    H.cb.pakan = function()
-        feedLbl.Text = string.format("🌾 Auto Kasih Pakan (%d ok | %d skip)", PakanState.Fill, PakanState.Skip)
-        waitLbl.Text = string.format("⏳ Tunggu Habis (P1 %s | P2 %s)",
-            statusWord(PakanState.Status[1]), statusWord(PakanState.Status[2]))
-    end
-
-    table.insert(Connections, waitBtn.Activated:Connect(function()
-        PakanConfig.WaitUntilEmpty = not PakanConfig.WaitUntilEmpty
-        paintSwitch(waitBtn, PakanConfig.WaitUntilEmpty)
-    end))
-
-    table.insert(Connections, feedBtn.Activated:Connect(function()
-        PakanState.Running = not PakanState.Running
-        paintSwitch(feedBtn, PakanState.Running)
-        if PakanState.Running then
-            startPakanWorker()
-        else
-            stopPakanWorker()
-        end
-    end))
-
     -- Card: Auto Take Kotoran Kambing (tekan E otomatis)
-    local goatCard = createModernCard(TernakPage, 62, 424)
+    local goatCard = createModernCard(TernakPage, 62, 216)
 
     local goatLbl = Instance.new("TextLabel")
     goatLbl.Size = UDim2.new(1, -76, 0, 20)
@@ -5832,30 +7332,6 @@ local function buildTernakPage()
         end
     end)
 
-    -- Label + tombol ketiga rute mengikuti profil yang aktif (hanya satu yang bisa ON)
-    H.cb.route = function()
-        local active = RouteState.Running and RouteState.Profile or nil
-        plot8Lbl.Text = active == 1 and string.format("🛞 Rute Plot 8 (%d putaran)", RouteState.Laps) or "🛞 Rute Plot 8"
-        pakanRouteLbl.Text = active == 2 and string.format("🌾 Rute Pakan (%d putaran)", RouteState.Laps) or "🌾 Rute Pakan (palung_1 → palung_2)"
-    end
-
-    local function repaintRoutes()
-        local active = RouteState.Running and RouteState.Profile or nil
-        paintSwitch(plot8Btn, active == 1)
-        paintSwitch(pakanRouteBtn, active == 2)
-        H.cb.route()
-    end
-
-    table.insert(Connections, plot8Btn.Activated:Connect(function()
-        toggleRouteProfile(1)
-        repaintRoutes()
-    end))
-
-    table.insert(Connections, pakanRouteBtn.Activated:Connect(function()
-        toggleRouteProfile(2)
-        repaintRoutes()
-    end))
-
 end
 buildTernakPage()
 
@@ -5914,7 +7390,10 @@ local DombaPage = (function()
         btn.Text = on and "ON" or "OFF"
     end
 
+    local ternakRFCache = {}
     local function getTernakRF(name)
+        local cachedRF = ternakRFCache[name]
+        if cachedRF and cachedRF.Parent then return cachedRF end
         local ok, remote = pcall(function()
             return ReplicatedStorage
                 :WaitForChild("NKSystem", 5)
@@ -5926,6 +7405,7 @@ local DombaPage = (function()
                 :WaitForChild(name, 5)
         end)
         if ok and remote and remote:IsA("RemoteFunction") then
+            ternakRFCache[name] = remote
             return remote
         end
         return nil
@@ -5960,6 +7440,52 @@ local DombaPage = (function()
             end
         end
         return list
+    end
+
+    -- Deteksi domba cepat: sinyal langsung saat model Domba_<id> muncul di Workspace.TernakLokal
+    -- (tanpa menunggu putaran polling). Daftar domba tetap dibaca langsung dari folder agar selalu akurat.
+    local sheepSignal = Instance.new("BindableEvent")
+    local sheepHooked = {}
+    local function hookSheepFolder(folder)
+        if sheepHooked[folder] then return end
+        sheepHooked[folder] = true
+        table.insert(Connections, folder.ChildAdded:Connect(function(child)
+            sheepSignal:Fire()
+            -- nama model bisa diisi setelah masuk folder: sinyal lagi saat nama berubah
+            table.insert(Connections, child:GetPropertyChangedSignal("Name"):Connect(function()
+                sheepSignal:Fire()
+            end))
+        end))
+    end
+    task.spawn(function()
+        local folder = Workspace:FindFirstChild("TernakLokal")
+        if folder then
+            hookSheepFolder(folder)
+        end
+        -- folder bisa dibuat ulang (respawn / ganti plot): pasang lagi otomatis
+        table.insert(Connections, Workspace.ChildAdded:Connect(function(child)
+            if child.Name == "TernakLokal" then
+                hookSheepFolder(child)
+                sheepSignal:Fire()
+            end
+        end))
+    end)
+
+    -- Tunggu domba muncul; langsung lanjut begitu ada (atau habis waktu). Return: ada domba?
+    local function waitForSheep(timeout, stillActive)
+        if #getAllLocalSheep() > 0 then return true end
+        local deadline = os.clock() + timeout
+        local woke = false
+        local conn = sheepSignal.Event:Connect(function() woke = true end)
+        while os.clock() < deadline and (not stillActive or stillActive()) do
+            if woke then
+                woke = false -- ada model baru / nama berubah: cek ulang, lanjut menunggu bila belum cocok
+                if #getAllLocalSheep() > 0 then break end
+            end
+            task.wait()
+        end
+        conn:Disconnect()
+        return #getAllLocalSheep() > 0
     end
 
     local function invokeSheepRemote(remoteName, ...)
@@ -6329,10 +7855,7 @@ local DombaPage = (function()
                     -- 3) Gendong 1 per 1, langsung tanpa delay putaran
                     SheepState.PairStep = "Gendong"
                     if placed then
-                        local deadline = os.clock() + SheepConfig.CarryAppearWait
-                        while pairActive() and #getAllLocalSheep() == 0 and os.clock() < deadline do
-                            task.wait(0.05)
-                        end
+                        waitForSheep(SheepConfig.CarryAppearWait, pairActive)
                     end
                     for _, sheep in ipairs(getAllLocalSheep()) do
                         if not pairWaitIdle() then break end
@@ -6413,7 +7936,11 @@ local DombaPage = (function()
                             end
                         end
                     end
-                    task.wait(SheepConfig.CarryDelay)
+                    if #getAllLocalSheep() == 0 then
+                        waitForSheep(SheepConfig.CarryDelay, function() return SheepState.CarryRunning and isScriptRunning end)
+                    else
+                        task.wait(SheepConfig.CarryDelay)
+                    end
                 end
             end)
         end
@@ -7248,6 +8775,7 @@ local TAB_MAP = {
     Blindbox = { page = BlindboxPage, btn = createTabPill("🎁  BLINDBOX") },
     Detect   = { page = DetectPage,   btn = createTabPill("🛡️  DETECT") },
     Mancing  = { page = MancingPage, btn = createTabPill("🎣  MANCING") },
+    Jam      = { page = JamPage,      btn = TabJamBtn },
 }
 
 -- Tab SEWA, AFK & DETECT disembunyikan dari UI (tombol toggle-nya dihapus).
@@ -7258,7 +8786,7 @@ local TAB_MAP = {
 for _, key in ipairs({ "Tenant", "Afk", "Detect" }) do
     TAB_MAP[key].btn.Visible = false
 end
-TabBar.CanvasSize = UDim2.new(0, 0, 0, 6 * 36 + 10) -- 9 tab - 3 tersembunyi = 6
+TabBar.CanvasSize = UDim2.new(0, 0, 0, 7 * 36 + 10) -- 7 tab terlihat
 
 local function switchTab(tab)
     for name, entry in pairs(TAB_MAP) do
@@ -7295,6 +8823,7 @@ table.insert(Connections, TAB_MAP.Domba.btn.Activated:Connect(function() switchT
 table.insert(Connections, TAB_MAP.Blindbox.btn.Activated:Connect(function() switchTab("Blindbox") end))
 table.insert(Connections, TAB_MAP.Detect.btn.Activated:Connect(function() switchTab("Detect") end))
 table.insert(Connections, TAB_MAP.Mancing.btn.Activated:Connect(function() switchTab("Mancing") end))
+table.insert(Connections, TabJamBtn.Activated:Connect(function() switchTab("Jam") end))
 
 -- ========================================================
 -- LOGIC HANDLERS & ANIMATIONS
@@ -7392,6 +8921,10 @@ end))
 
 -- Input Listeners for Clean
 table.insert(Connections, IdInput.FocusLost:Connect(function()
+    if IdInput.Text ~= CleanState.CurrentKosanID then
+        CleanState.KosanDetected = false
+        if CleanState.SetAuto then CleanState.SetAuto(false) end
+    end
     CleanState.CurrentKosanID = IdInput.Text
     local o, r = parseKosanID(IdInput.Text)
     CleanState.KosanOwner, CleanState.RoomNumber = o, r
@@ -7468,6 +9001,10 @@ table.insert(Connections, ToggleCleanBtn.Activated:Connect(function()
         CleanBadgeText.Text = "● ACTIVE"
         CleanBadgeText.TextColor3 = Color3.fromRGB(52, 211, 153)
         CleanStatusBadge.BackgroundColor3 = Color3.fromRGB(20, 45, 35)
+        if CleanState.AutoKosan and CleanState.DetectNow then
+            CleanState.LastDetect = os.clock()
+            pcall(CleanState.DetectNow, true)
+        end
         startCleaningLoop()
     else
         CleanBtnGrad.Color = ColorSequence.new({
@@ -7512,6 +9049,78 @@ table.insert(Connections, ToggleAfkBtn.Activated:Connect(toggleAntiAfk))
 
 -- Nyala otomatis saat skrip dimuat
 toggleAntiAfk()
+
+
+-- AUTO LEMPAR JAM: input jeda dan tombol START/STOP
+table.insert(Connections, JamDelayInput.FocusLost:Connect(function()
+    local value = tonumber(JamDelayInput.Text)
+    JamAjaibHub.Config.ThrowDelay = (value and value >= 0 and value <= 30) and value or 0.5
+    JamDelayInput.Text = tostring(JamAjaibHub.Config.ThrowDelay)
+end))
+
+local function updateJamUI()
+    local running = JamAjaibHub.State.Running
+    if running then
+        ToggleJamBtn.Text = "■  STOP AUTO LEMPAR JAM"
+        JamBadgeText.Text = "● ACTIVE"
+        JamBadgeText.TextColor3 = Color3.fromRGB(52, 211, 153)
+        JamBadge.BackgroundColor3 = Color3.fromRGB(20, 45, 35)
+        JamBtnGrad.Color = ColorSequence.new({
+            ColorSequenceKeypoint.new(0, Color3.fromRGB(52, 211, 153)),
+            ColorSequenceKeypoint.new(1, Color3.fromRGB(16, 135, 95))
+        })
+    else
+        ToggleJamBtn.Text = "▶  START AUTO LEMPAR JAM"
+        JamBadgeText.Text = "● OFF"
+        JamBadgeText.TextColor3 = Color3.fromRGB(160, 165, 185)
+        JamBadge.BackgroundColor3 = Color3.fromRGB(30, 33, 46)
+        JamBtnGrad.Color = ColorSequence.new({
+            ColorSequenceKeypoint.new(0, Color3.fromRGB(244, 63, 94)),
+            ColorSequenceKeypoint.new(1, Color3.fromRGB(180, 15, 35))
+        })
+    end
+end
+
+JamAjaibHub.cb.update = function()
+    if JamSubStatus and JamSubStatus.Parent then
+        local st = JamAjaibHub.State
+        JamSubStatus.Text = string.format(
+            "%s | Lv10: %d | Lv9: %d | Tembak: %d | Sukses: %d | Dilewati: %d",
+            tostring(st.LastResult),
+            st.DetectedLv10,
+            st.DetectedLv9,
+            st.ShotCount,
+            st.SuccessCount,
+            st.SkipCount
+        )
+    end
+    if ToggleJamBtn and ToggleJamBtn.Parent then
+        updateJamUI()
+    end
+end
+
+table.insert(Connections, ToggleJamBtn.Activated:Connect(function()
+    if JamAjaibHub.State.Running then
+        JamAjaibHub.stopWorker()
+    else
+        JamAjaibHub.State.Running = true
+        JamAjaibHub.startWorker()
+    end
+    updateJamUI()
+end))
+
+task.spawn(function()
+    while isScriptRunning and JamSubStatus.Parent do
+        JamAjaibHub.cb.update()
+        task.wait(1)
+    end
+end)
+
+-- Auto Lempar Jam Ajaib NONAKTIF saat script pertama kali dijalankan.
+-- Fitur hanya berjalan setelah tombol ON ditekan oleh pengguna.
+JamAjaibHub.State.Running = false
+JamAjaibHub.stopWorker()
+updateJamUI()
 
 -- Minimize & Restore Window Animation
 local isMinimized = false
@@ -7594,6 +9203,7 @@ local function shutdown()
     safeStop(stopTenantWorker)
     safeStop(stopSpinWatcher)
     safeStop(stopAntiAfk)
+    safeStop(JamAjaibHub.stopAll)
     safeStop(function() if GoatDungAuto and GoatDungAuto.stop then GoatDungAuto.stop() end end)
     safeStop(function() if TernakHub and TernakHub.stopAll then TernakHub.stopAll() end end)
     safeStop(function() if BlindboxHub and BlindboxHub.stopAll then BlindboxHub.stopAll() end end)
