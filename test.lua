@@ -1901,8 +1901,14 @@ local function clearTenantHistory()
 end
 
 -- Notifikasi hasil keputusan penyewa (bawaan Roblox, tampil di layar)
+local lastNotif = { key = nil, at = 0 }
+
 local function notifyTenant(accepted, price)
     if not TenantConfig.NotifyResult then return end
+    -- jangan ulangi notif yang sama (jenis + harga) dalam 8 detik
+    local key = (accepted and "A" or "R") .. tostring(price)
+    if key == lastNotif.key and os.clock() - lastNotif.at < 8 then return end
+    lastNotif.key, lastNotif.at = key, os.clock()
     local priceText = price and TenantPrice.fmt(price) or "tidak terbaca"
     pcall(function()
         game:GetService("StarterGui"):SetCore("SendNotification", {
@@ -1935,7 +1941,13 @@ local function startTenantWorker()
                             addTenantHistory(TenantState.LastPrice)
                         end
                         if TenantConfig.PriceFilter and result ~= false then TenantPrice.consume() end
-                        notifyTenant(answer == true, TenantState.LastPrice)
+                        -- notif hanya saat keputusan benar-benar terjadi:
+                        -- DITERIMA = server membalas true; DITOLAK = jawaban false yang dibalas server
+                        if answer == true and result == true then
+                            notifyTenant(true, TenantState.LastPrice)
+                        elseif answer == false and result ~= nil then
+                            notifyTenant(false, TenantState.LastPrice)
+                        end
                         onTenantUpdate()
                     else
                         warn("[AutoAccPenyewa Error]:", result)
