@@ -650,7 +650,9 @@ local function findNearestDirt()
 
     -- Auto Kosan: kalau kosan kita sudah terdeteksi, abaikan kotoran di kosan orang lain
     local isMine = nil
-    if CleanState.AutoKosan and CleanState.KosanDetected and CleanState.MakeOwnerCheck then
+    if CleanState.AutoKosan then
+        -- OWNER ONLY: tanpa kosan sendiri yang terdeteksi, jangan bersihkan apa pun
+        if not (CleanState.KosanDetected and CleanState.MakeOwnerCheck) then return nil end
         isMine = CleanState.MakeOwnerCheck()
     end
 
@@ -823,6 +825,36 @@ local function findNearestTrashPrompt(isDispose)
     local char = LocalPlayer.Character
     local hrp = char and char:FindFirstChild("HumanoidRootPart")
     if not hrp then return nil end
+
+    -- OWNER ONLY (Auto Kosan ON): hanya prompt milik kosan sendiri, tanpa cadangan ke kosan orang lain
+    if CleanState.AutoKosan then
+        if not (CleanState.KosanDetected and CleanState.MakeOwnerCheck) then return nil end
+        local isMine = CleanState.MakeOwnerCheck()
+        local bestOwn, bestOwnDist = nil, math.huge
+        for _, obj in ipairs(getWorldDescendants()) do
+            if obj:IsA("ProximityPrompt") and obj.Enabled then
+                local sig = promptSignature(obj)
+                local isBin = hasKeyword(sig, TrashConfig.DisposeKeywords)
+                local match
+                if isDispose then
+                    match = isBin
+                else
+                    match = (not isBin) and hasKeyword(sig, TrashConfig.PickupKeywords)
+                end
+                if match then
+                    local pos = promptPosition(obj)
+                    if pos then
+                        local dist = (pos - hrp.Position).Magnitude
+                        if dist < bestOwnDist and isMine(obj) then
+                            bestOwnDist = dist
+                            bestOwn = obj
+                        end
+                    end
+                end
+            end
+        end
+        return bestOwn
+    end
 
     local ownOnly = isDispose and TrashConfig.OwnBinOnly
     local tokens = ownOnly and ownerTokens() or nil
