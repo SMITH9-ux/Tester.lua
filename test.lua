@@ -102,7 +102,8 @@ local PlantConfig = {
     DEFAULT_LAHAN = "Semua Lahan",
     USE_TELEPORT = true, -- Auto TP: teleport ke tiap plot sebelum menanam
     TP_SETTLE_DELAY = 0.05, -- jeda singkat setelah teleport sebelum tanam
-    PLOT4_RADIUS = 1000 -- radius (studs) auto plant khusus Plot 4; plot di luar radius dilewati
+    PLOT4_RADIUS = 1000, -- radius (studs) auto plant khusus Plot 4; plot di luar radius dilewati
+    PLOT_DETECT_RADIUS = 8 -- radius (studs) dari titik plot lahan untuk mengenali bibit yang ditanam
 }
 
 local LAHAN_LIST = {
@@ -5447,8 +5448,8 @@ PlantBtnGrad.Color = ColorSequence.new({
 -- ========================================================
 local siramRF = nil
 local SiramState = {
-    Running = false, Thread = nil, Id = nil,
-    Ok = 0, Fail = 0, Interval = 1.0, LastStatus = "IDLE",
+    Running = false, Thread = nil, Ids = {}, Fails = {},
+    Ok = 0, Interval = 1.0, LastStatus = "IDLE",
 }
 local BIBIT_TOOL_KEYWORD = "waterspray"
 
@@ -5462,41 +5463,56 @@ local function bibitIdFromName(name)
     return nil
 end
 
-local function detectBibitId()
-    local votes = {}
-    local function vote(id, w)
-        votes[id] = (votes[id] or 0) + w
+-- Kumpulkan ID bibit yang sudah ditanam di PLOT LAHAN sendiri (titik di LAHAN_LIST).
+-- Bibit dikenali dari posisinya dekat titik plot (sumbu X/Z), bukan dari model kosan.
+-- Bibit di tas / karakter tidak ikut.
+local function detectBibitIds()
+    local ids, seen = {}, {}
+    local function add(id)
+        if id and id ~= "" and not seen[id] then
+            seen[id] = true
+            table.insert(ids, id)
+        end
     end
-    local function scanRoot(r)
-        local n = 0
-        for _, obj in ipairs(r:GetDescendants()) do
-            n += 1
-            if n % 2000 == 0 then task.wait() end
-            local id = bibitIdFromName(obj.Name)
-            if id then vote(id, 3) end
-            for k, v in pairs(obj:GetAttributes()) do
-                local lk = string.lower(tostring(k))
-                if type(v) == "string" and v ~= "" and (string.find(lk, "bibit", 1, true)
-                    or string.find(lk, "seed", 1, true) or string.find(lk, "tanam", 1, true)) then
-                    vote(v, 2)
+
+    local plotPositions = {}
+    for _, plots in pairs(LAHAN_LIST) do
+        for _, p in ipairs(plots) do
+            table.insert(plotPositions, p)
+        end
+    end
+    if #plotPositions == 0 then return ids end
+
+    local radius = PlantConfig.PLOT_DETECT_RADIUS or 8
+    local r2 = radius * radius
+    local function nearPlot(pos)
+        for _, p in ipairs(plotPositions) do
+            local dx, dz = pos.X - p.X, pos.Z - p.Z
+            if dx * dx + dz * dz <= r2 then return true end
+        end
+        return false
+    end
+
+    local char = LocalPlayer.Character
+    local n = 0
+    for _, obj in ipairs(getWorldDescendants()) do
+        n += 1
+        if n % 2000 == 0 then task.wait() end
+        if (obj:IsA("BasePart") or obj:IsA("Model")) and not (char and obj:IsDescendantOf(char)) then
+            local pos = obj:IsA("BasePart") and obj.Position or obj:GetPivot().Position
+            if pos and nearPlot(pos) then
+                add(bibitIdFromName(obj.Name))
+                for k, v in pairs(obj:GetAttributes()) do
+                    local lk = string.lower(tostring(k))
+                    if type(v) == "string" and v ~= "" and (string.find(lk, "bibit", 1, true)
+                        or string.find(lk, "seed", 1, true) or string.find(lk, "tanam", 1, true)) then
+                        add(v)
+                    end
                 end
             end
         end
     end
-
-    -- prioritas kosan sendiri, lalu seluruh Workspace bila belum ketemu
-    local root = (CleanState.KosanModel and CleanState.KosanModel.Parent) and CleanState.KosanModel or Workspace
-    scanRoot(root)
-    if next(votes) == nil and root ~= Workspace then scanRoot(Workspace) end
-    if LocalPlayer.Character then scanRoot(LocalPlayer.Character) end
-    local bp = LocalPlayer:FindFirstChildOfClass("Backpack")
-    if bp then scanRoot(bp) end
-
-    local best, bestVotes = nil, 0
-    for id, n in pairs(votes) do
-        if n > bestVotes then best, bestVotes = id, n end
-    end
-    return best
+    return ids
 end
 
 -- Auto equip Waterspray dari Backpack via Humanoid:EquipTool (skip bila sudah dipegang)
@@ -5589,37 +5605,57 @@ local function startSiram()
     SiramState.Thread = task.spawn(function()
         local lastDetect = -999
         while SiramState.Running and isScriptRunning do
-            if not SiramState.Id then
-                -- deteksi ulang maksimal tiap 30 detik (scan Workspace cukup berat)
-                if os.clock() - lastDetect < 30 then
-                    setSiramLabel("⏳ ID bibit belum ketemu, cek ulang nanti")
-                    task.wait(1)
-                else
-                    lastDetect = os.clock()
-                    setSiramLabel("🔎 Mendeteksi ID bibit...")
-                    SiramState.Id = detectBibitId()
-                    if not SiramState.Id then
-                        setSiramLabel("❌ ID bibit tidak ketemu")
-                    end
-                end
-            else
-                local ok, info = siramInvoke(SiramState.Id)
-                if ok then
-                    SiramState.Ok += 1
-                    SiramState.Fail = 0
-                    setSiramLabel(string.format("✅ %s | tumbuh=%s | sukses %d", SiramState.Id, tostring(info), SiramState.Ok))
-                else
-                    SiramState.Fail += 1
-                    setSiramLabel(string.format("⚠ %s | %s (%d/5)", SiramState.Id, tostring(info), SiramState.Fail))
-                    if SiramState.Fail >= 5 then
-                        SiramState.Id = nil -- ID mungkin berubah, deteksi ulang
-                        SiramState.Fail = 0
+            -- tambahkan bibit baru (tanaman yang baru ditanam) maksimal tiap 30 detik
+            if os.clock() - lastDetect >= 30 then
+                lastDetect = os.clock()
+                local seen = {}
+                for _, id in ipairs(SiramState.Ids) do seen[id] = true end
+                for _, id in ipairs(detectBibitIds()) do
+                    if not seen[id] then
+                        seen[id] = true
+                        SiramState.Fails[id] = 0
+                        table.insert(SiramState.Ids, id)
                     end
                 end
             end
-            local wait = SiramState.Interval
-            if AntiDetect and AntiDetect.cfg.Enabled then wait = AntiDetect.jitterDelay(wait) end
-            task.wait(wait)
+
+            if #SiramState.Ids == 0 then
+                setSiramLabel("❌ bibit kosan sendiri belum ketemu, cek ulang nanti")
+                task.wait(1)
+            else
+                local lastErr, okCount = nil, 0
+                -- siram SEMUA bibit, bergiliran
+                for _, id in ipairs(SiramState.Ids) do
+                    if not (SiramState.Running and isScriptRunning) then break end
+                    local ok, info = siramInvoke(id)
+                    if ok then
+                        SiramState.Ok += 1
+                        okCount += 1
+                        SiramState.Fails[id] = 0
+                    else
+                        SiramState.Fails[id] = (SiramState.Fails[id] or 0) + 1
+                        lastErr = info
+                    end
+                    task.wait(0.15)
+                end
+
+                -- buang bibit yang gagal 5x berturut-turut (akan dicek ulang saat scan berikutnya)
+                local kept = {}
+                for _, id in ipairs(SiramState.Ids) do
+                    if (SiramState.Fails[id] or 0) < 5 then table.insert(kept, id) end
+                end
+                SiramState.Ids = kept
+
+                if okCount == 0 and lastErr then
+                    setSiramLabel("⚠ " .. tostring(lastErr))
+                else
+                    setSiramLabel(string.format("✅ %d bibit | sukses %d", #kept, SiramState.Ok))
+                end
+
+                local wait = SiramState.Interval
+                if AntiDetect and AntiDetect.cfg.Enabled then wait = AntiDetect.jitterDelay(wait) end
+                task.wait(wait)
+            end
         end
     end)
 end
