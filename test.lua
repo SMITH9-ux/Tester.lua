@@ -696,6 +696,7 @@ local TrashConfig = {
 
     -- Kecepatan buang sampah (burst: 1x cari tong + 1x TP, lalu tembak berturut-turut)
     DisposeSettleDelay = 0.03,  -- jeda setelah TP ke tong sebelum mulai buang
+    DisposeStartDelay = 0,      -- detik, jeda sebelum mulai membuang (bisa diubah dari GUI)
     DisposeFireDelay = 0.04,    -- jeda antar buang sampah di tong yang sama
     DisposeLoopInterval = 0.1,  -- jeda antar loop selama fase BUANG (menggantikan LoopInterval)
 
@@ -1067,6 +1068,10 @@ local function disposeBurst()
             safeTeleport(pos)
             task.wait(TrashConfig.DisposeSettleDelay)
         end
+    end
+
+    if TrashConfig.DisposeStartDelay > 0 and isCleanRunning and isScriptRunning then
+        task.wait(TrashConfig.DisposeStartDelay)
     end
 
     pcall(function()
@@ -4054,7 +4059,7 @@ local MainFrame = Instance.new("Frame")
 MainFrame.Name = "MainFrame"
 MainFrame.Size = UDim2.new(0, WIN_WIDTH, 0, WIN_HEIGHT)
 MainFrame.Position = UDim2.new(0.5, -WIN_WIDTH / 2, 0.18, 0)
-MainFrame.BackgroundColor3 = Color3.fromRGB(8, 5, 12)
+MainFrame.BackgroundColor3 = Color3.fromRGB(20, 4, 34)
 MainFrame.BorderSizePixel = 0
 MainFrame.ClipsDescendants = true
 MainFrame.Active = true
@@ -4065,37 +4070,55 @@ local MainCorner = Instance.new("UICorner", MainFrame)
 MainCorner.CornerRadius = UDim.new(0, 16)
 
 local MainStroke = Instance.new("UIStroke", MainFrame)
-MainStroke.Color = Color3.fromRGB(160, 20, 40)
+MainStroke.Color = Color3.fromRGB(255, 62, 165)
 MainStroke.Thickness = 1.8
 
 local MainGradient = Instance.new("UIGradient", MainFrame)
 MainGradient.Rotation = 135
 MainGradient.Color = ColorSequence.new({
-    ColorSequenceKeypoint.new(0.0, Color3.fromRGB(14, 6, 18)),
-    ColorSequenceKeypoint.new(0.5, Color3.fromRGB(10, 4, 14)),
-    ColorSequenceKeypoint.new(1.0, Color3.fromRGB(6, 2, 10))
+    ColorSequenceKeypoint.new(0.0, Color3.fromRGB(30, 6, 48)),
+    ColorSequenceKeypoint.new(0.5, Color3.fromRGB(20, 4, 36)),
+    ColorSequenceKeypoint.new(1.0, Color3.fromRGB(12, 2, 24))
 })
 
--- Gojo Wallpaper Background
-local GojoBg = Instance.new("ImageLabel")
-GojoBg.Name = "GojoBg"
-GojoBg.Size = UDim2.new(1, 0, 1, 0)
-GojoBg.Position = UDim2.new(0, 0, 0, 0)
-GojoBg.BackgroundTransparency = 1
-GojoBg.Image = "rbxassetid://15134244566" -- Gojo Satoru poster
-GojoBg.ScaleType = Enum.ScaleType.Crop
-GojoBg.ImageTransparency = 0.72
-GojoBg.ZIndex = 0
-GojoBg.Parent = MainFrame
-Instance.new("UICorner", GojoBg).CornerRadius = UDim.new(0, 16)
+-- Background tema GTA VI (Vice City sunset): gradien + matahari neon, digambar lewat kode
+local SunsetBg = Instance.new("Frame")
+SunsetBg.Name = "SunsetBg"
+SunsetBg.Size = UDim2.new(1, 0, 1, 0)
+SunsetBg.Position = UDim2.new(0, 0, 0, 0)
+SunsetBg.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+SunsetBg.BorderSizePixel = 0
+SunsetBg.ZIndex = 0
+SunsetBg.Parent = MainFrame
+Instance.new("UICorner", SunsetBg).CornerRadius = UDim.new(0, 16)
+
+local sunsetGrad = Instance.new("UIGradient", SunsetBg)
+sunsetGrad.Rotation = 90
+sunsetGrad.Color = ColorSequence.new({
+    ColorSequenceKeypoint.new(0.0, Color3.fromRGB(40, 6, 70)),
+    ColorSequenceKeypoint.new(0.55, Color3.fromRGB(190, 36, 140)),
+    ColorSequenceKeypoint.new(1.0, Color3.fromRGB(255, 130, 60))
+})
+
+local NeonSun = Instance.new("Frame")
+NeonSun.Name = "NeonSun"
+NeonSun.Size = UDim2.new(0, 170, 0, 170)
+NeonSun.AnchorPoint = Vector2.new(0.5, 0.5)
+NeonSun.Position = UDim2.new(0.5, 0, 0.62, 0)
+NeonSun.BackgroundColor3 = Color3.fromRGB(255, 200, 90)
+NeonSun.BackgroundTransparency = 0.2
+NeonSun.BorderSizePixel = 0
+NeonSun.ZIndex = 0
+NeonSun.Parent = SunsetBg
+Instance.new("UICorner", NeonSun).CornerRadius = UDim.new(1, 0)
 
 -- Dark overlay di atas wallpaper agar teks tetap terbaca
 local BgOverlay = Instance.new("Frame")
 BgOverlay.Name = "BgOverlay"
 BgOverlay.Size = UDim2.new(1, 0, 1, 0)
 BgOverlay.Position = UDim2.new(0, 0, 0, 0)
-BgOverlay.BackgroundColor3 = Color3.fromRGB(5, 2, 10)
-BgOverlay.BackgroundTransparency = 0.35
+BgOverlay.BackgroundColor3 = Color3.fromRGB(10, 2, 20)
+BgOverlay.BackgroundTransparency = 0.45
 BgOverlay.BorderSizePixel = 0
 BgOverlay.ZIndex = 1
 BgOverlay.Parent = MainFrame
@@ -4107,7 +4130,7 @@ Instance.new("UICorner", BgOverlay).CornerRadius = UDim.new(0, 16)
 local Header = Instance.new("Frame")
 Header.Name = "Header"
 Header.Size = UDim2.new(1, 0, 0, MINI_HEIGHT)
-Header.BackgroundColor3 = Color3.fromRGB(10, 4, 16)
+Header.BackgroundColor3 = Color3.fromRGB(28, 6, 44)
 Header.BorderSizePixel = 0
 Header.ZIndex = 2
 Header.Parent = MainFrame
@@ -4116,35 +4139,39 @@ local HeaderCorner = Instance.new("UICorner", Header)
 HeaderCorner.CornerRadius = UDim.new(0, 16)
 
 local HeaderStroke = Instance.new("UIStroke", Header)
-HeaderStroke.Color = Color3.fromRGB(140, 15, 35)
+HeaderStroke.Color = Color3.fromRGB(255, 62, 165)
 HeaderStroke.Thickness = 1.2
 
 local HeaderGrad = Instance.new("UIGradient", Header)
 HeaderGrad.Rotation = 90
 HeaderGrad.Color = ColorSequence.new({
-    ColorSequenceKeypoint.new(0, Color3.fromRGB(18, 6, 24)),
-    ColorSequenceKeypoint.new(1, Color3.fromRGB(8, 3, 14))
+    ColorSequenceKeypoint.new(0, Color3.fromRGB(40, 8, 60)),
+    ColorSequenceKeypoint.new(1, Color3.fromRGB(20, 4, 36))
 })
 
 -- Gojo Avatar Image (JJK)
 local GojoFrame = Instance.new("Frame")
 GojoFrame.Size = UDim2.new(0, 36, 0, 36)
 GojoFrame.Position = UDim2.new(0, 6, 0.5, -18)
-GojoFrame.BackgroundColor3 = Color3.fromRGB(80, 10, 20)
+GojoFrame.BackgroundColor3 = Color3.fromRGB(255, 62, 165)
 GojoFrame.BorderSizePixel = 0
 GojoFrame.Parent = Header
 Instance.new("UICorner", GojoFrame).CornerRadius = UDim.new(0, 8)
 
 local GojoFrameStroke = Instance.new("UIStroke", GojoFrame)
-GojoFrameStroke.Color = Color3.fromRGB(200, 30, 60)
+GojoFrameStroke.Color = Color3.fromRGB(0, 210, 200)
 GojoFrameStroke.Thickness = 1.5
 
-local GojoImage = Instance.new("ImageLabel")
+local GojoImage = Instance.new("TextLabel")
+GojoImage.Name = "GojoImage"
 GojoImage.Size = UDim2.new(1, 0, 1, 0)
 GojoImage.Position = UDim2.new(0, 0, 0, 0)
 GojoImage.BackgroundTransparency = 1
-GojoImage.Image = "rbxassetid://11486398809" -- Gojo Satoru JJK
-GojoImage.ScaleType = Enum.ScaleType.Crop
+GojoImage.Font = Enum.Font.GothamBlack
+GojoImage.Text = "VI"
+GojoImage.TextColor3 = Color3.fromRGB(255, 245, 255)
+GojoImage.TextSize = 11
+GojoImage.TextWrapped = true
 GojoImage.Parent = GojoFrame
 Instance.new("UICorner", GojoImage).CornerRadius = UDim.new(0, 8)
 
@@ -4164,7 +4191,7 @@ TitleLabel.Parent = Header
 local TitleGrad = Instance.new("UIGradient", TitleLabel)
 TitleGrad.Rotation = 0
 TitleGrad.Color = ColorSequence.new({
-    ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 100, 100)),
+    ColorSequenceKeypoint.new(0, Color3.fromRGB(120, 230, 230)),
     ColorSequenceKeypoint.new(0.5, Color3.fromRGB(255, 255, 255)),
     ColorSequenceKeypoint.new(1, Color3.fromRGB(220, 180, 255))
 })
@@ -4174,7 +4201,7 @@ SubTitleLabel.Size = UDim2.new(1, -160, 0, 14)
 SubTitleLabel.Position = UDim2.new(0, 50, 0, 25)
 SubTitleLabel.BackgroundTransparency = 1
 SubTitleLabel.Font = Enum.Font.GothamBold
-SubTitleLabel.Text = "👑 SMITH GANTENG  •  呪術廻戦"
+SubTitleLabel.Text = "👑 SMITH GANTENG"
 SubTitleLabel.TextColor3 = Color3.fromRGB(220, 160, 50)
 SubTitleLabel.TextSize = 9
 SubTitleLabel.TextXAlignment = Enum.TextXAlignment.Left
@@ -4223,23 +4250,13 @@ MiniBtn.Position = UDim2.new(0, 0, 0.5, -13)
 MiniBtn.Active = true
 MiniBtn.Selectable = true
 
-local CloseBtn = createHeaderIconBtn("✕", Color3.fromRGB(180, 15, 35), Color3.fromRGB(255, 100, 120))
+local CloseBtn = createHeaderIconBtn("X", Color3.fromRGB(190, 40, 150), Color3.fromRGB(120, 230, 230))
 CloseBtn.Name = "CloseButton"
 CloseBtn.Position = UDim2.new(0, 32, 0.5, -13)
 CloseBtn.Active = true
 CloseBtn.Selectable = true
 CloseBtn.ZIndex = 22
 
--- JJK Sukuna small portrait (kanan header, sebelum tombol control)
-local SukunaPortrait = Instance.new("ImageLabel")
-SukunaPortrait.Name = "SukunaPortrait"
-SukunaPortrait.Size = UDim2.new(0, 28, 0, 36)
-SukunaPortrait.Position = UDim2.new(1, -108, 0.5, -18)
-SukunaPortrait.BackgroundTransparency = 1
-SukunaPortrait.Image = "rbxassetid://6521912815" -- Sukuna portrait
-SukunaPortrait.ScaleType = Enum.ScaleType.Fit
-SukunaPortrait.ImageTransparency = 0.15
-SukunaPortrait.Parent = Header
 
 -- ========================================================
 -- TAB BAR (PILL SEGMENTED CONTROLS) [JJK]
@@ -4249,17 +4266,18 @@ local JJKBanner = Instance.new("Frame")
 JJKBanner.Name = "JJKBanner"
 JJKBanner.Size = UDim2.new(1, 0, 0, 5)
 JJKBanner.Position = UDim2.new(0, 0, 0, MINI_HEIGHT + 1)
-JJKBanner.BackgroundColor3 = Color3.fromRGB(180, 15, 35)
+JJKBanner.BackgroundColor3 = Color3.fromRGB(190, 40, 150)
 JJKBanner.BorderSizePixel = 0
 JJKBanner.Parent = MainFrame
+JJKBanner.Visible = false
 
 local JJKBannerGrad = Instance.new("UIGradient", JJKBanner)
 JJKBannerGrad.Rotation = 0
 JJKBannerGrad.Color = ColorSequence.new({
-    ColorSequenceKeypoint.new(0, Color3.fromRGB(80, 0, 15)),
-    ColorSequenceKeypoint.new(0.3, Color3.fromRGB(220, 20, 50)),
-    ColorSequenceKeypoint.new(0.7, Color3.fromRGB(220, 20, 50)),
-    ColorSequenceKeypoint.new(1, Color3.fromRGB(80, 0, 15))
+    ColorSequenceKeypoint.new(0, Color3.fromRGB(120, 20, 90)),
+    ColorSequenceKeypoint.new(0.3, Color3.fromRGB(255, 62, 165)),
+    ColorSequenceKeypoint.new(0.7, Color3.fromRGB(255, 62, 165)),
+    ColorSequenceKeypoint.new(1, Color3.fromRGB(120, 20, 90))
 })
 
 -- ========================================================
@@ -4274,10 +4292,10 @@ do
     MainStroke.Thickness = 2
     local strokeGrad = Instance.new("UIGradient", MainStroke)
     strokeGrad.Color = ColorSequence.new({
-        ColorSequenceKeypoint.new(0, Color3.fromRGB(220, 20, 50)),
+        ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 62, 165)),
         ColorSequenceKeypoint.new(0.35, Color3.fromRGB(255, 190, 70)),
         ColorSequenceKeypoint.new(0.65, Color3.fromRGB(150, 60, 255)),
-        ColorSequenceKeypoint.new(1, Color3.fromRGB(220, 20, 50))
+        ColorSequenceKeypoint.new(1, Color3.fromRGB(255, 62, 165))
     })
 
     -- MODE HEMAT: kalau true, efek dekoratif (ember, pulsa, border berputar) dimatikan
@@ -4315,7 +4333,7 @@ do
     local headerPulse = TweenService:Create(
         HeaderStroke,
         TweenInfo.new(1.3, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true),
-        { Color = Color3.fromRGB(235, 55, 85) }
+        { Color = Color3.fromRGB(255, 62, 165) }
     )
     table.insert(decorTweens, headerPulse)
 
@@ -4328,13 +4346,13 @@ do
 
     -- Ember: tiap partikel digerakkan Tween sendiri (naik lalu reset), bukan loop Heartbeat
     -- Jumlahnya dikurangi dari 14 jadi 6 agar jumlah objek UI yang dirender lebih sedikit.
-    local EMBER_COUNT = 6
+    local EMBER_COUNT = 0
     for i = 1, EMBER_COUNT do
         local sz = rng:NextInteger(2, 5)
         local f = Instance.new("Frame")
         f.Name = "Ember"
         f.Size = UDim2.fromOffset(sz, sz)
-        f.BackgroundColor3 = (i % 3 == 0) and Color3.fromRGB(255, 200, 90) or Color3.fromRGB(255, 60, 90)
+        f.BackgroundColor3 = (i % 3 == 0) and Color3.fromRGB(255, 200, 90) or Color3.fromRGB(0, 210, 200)
         f.BackgroundTransparency = 0.5 + rng:NextNumber() * 0.4
         f.BorderSizePixel = 0
         f.ZIndex = 1
@@ -4999,17 +5017,17 @@ end)()
 -- (batas Lua/Luau: 200 variabel local per fungsi, dan sebagian executor menambah local sendiri).
 local _ = (function()
 local SIDEBAR_WIDTH = 114
-local TAB_ACTIVE_BG   = Color3.fromRGB(160, 18, 38)
-local TAB_INACTIVE_BG = Color3.fromRGB(15, 6, 22)
+local TAB_ACTIVE_BG   = Color3.fromRGB(255, 62, 165)
+local TAB_INACTIVE_BG = Color3.fromRGB(24, 8, 38)
 local TAB_ACTIVE_TXT  = Color3.fromRGB(255, 245, 245)
-local TAB_INACTIVE_TXT = Color3.fromRGB(170, 125, 140)
+local TAB_INACTIVE_TXT = Color3.fromRGB(150, 220, 220)
 
 -- Left Vertical Sidebar Navigation
 local TabBar = Instance.new("ScrollingFrame")
 TabBar.Name = "TabBar"
 TabBar.Size = UDim2.new(0, SIDEBAR_WIDTH, 1, -(MINI_HEIGHT + 34))
 TabBar.Position = UDim2.new(0, 8, 0, MINI_HEIGHT + 8)
-TabBar.BackgroundColor3 = Color3.fromRGB(10, 4, 15)
+TabBar.BackgroundColor3 = Color3.fromRGB(18, 6, 30)
 TabBar.BorderSizePixel = 0
 TabBar.ScrollBarThickness = 2
 TabBar.ScrollBarImageColor3 = Color3.fromRGB(90, 15, 28)
@@ -5097,7 +5115,7 @@ end
 
 local TabPlantBtn = createTabPill("🌱  PLANT")
 local TabCleanBtn = createTabPill("🧹  CLEAN")
-local TabTenantBtn = createTabPill("🏠  SEWA")
+local TabTenantBtn = createTabPill("🏠  AUTO PENYEWA")
 local TabAfkBtn   = createTabPill("🛡️  AFK")
 local TabJamBtn   = createTabPill("⏱️  JAM AJAIB")
 local TabTernakBtn = createTabPill("🐑  TERNAK")
@@ -5116,12 +5134,14 @@ local function createModernCard(parent, height, posY)
     local card = Instance.new("Frame")
     card.Size = UDim2.new(1, 0, 0, height)
     card.Position = UDim2.new(0, 0, 0, posY)
-    card.BackgroundColor3 = Color3.fromRGB(24, 10, 30)
+    card.BackgroundColor3 = Color3.fromRGB(34, 12, 50)
     card.BorderSizePixel = 0
     card.Parent = parent
+    _G.IK_GLASS = _G.IK_GLASS or {}
+    table.insert(_G.IK_GLASS, card)
     Instance.new("UICorner", card).CornerRadius = UDim.new(0, 10)
     local stroke = Instance.new("UIStroke", card)
-    stroke.Color = Color3.fromRGB(120, 20, 40)
+    stroke.Color = Color3.fromRGB(0, 210, 200)
     stroke.Thickness = 1
     stroke.Transparency = 0.15
 
@@ -5426,7 +5446,7 @@ local TogglePlantBtn = Instance.new("TextButton")
 TogglePlantBtn.Name = "TogglePlantBtn"
 TogglePlantBtn.Size = UDim2.new(1, 0, 0, 42)
 TogglePlantBtn.Position = UDim2.new(0, 0, 1, -44)
-TogglePlantBtn.BackgroundColor3 = Color3.fromRGB(180, 15, 35)
+TogglePlantBtn.BackgroundColor3 = Color3.fromRGB(190, 40, 150)
 TogglePlantBtn.BorderSizePixel = 0
 TogglePlantBtn.Font = Enum.Font.GothamBold
 TogglePlantBtn.Text = "⚔  START AUTO PLANT"
@@ -5439,7 +5459,7 @@ Instance.new("UICorner", TogglePlantBtn).CornerRadius = UDim.new(0, 10)
 local PlantBtnGrad = Instance.new("UIGradient", TogglePlantBtn)
 PlantBtnGrad.Rotation = 45
 PlantBtnGrad.Color = ColorSequence.new({
-    ColorSequenceKeypoint.new(0, Color3.fromRGB(220, 20, 50)),
+    ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 62, 165)),
     ColorSequenceKeypoint.new(1, Color3.fromRGB(140, 10, 30))
 })
 
@@ -5679,7 +5699,7 @@ CleanPage.BorderSizePixel = 0
 CleanPage.Parent = ContentFrame
 
 -- Card 1: Clean Status & Room
-local CleanStatusCard = createModernCard(CleanPage, 48, 0)
+local CleanStatusCard = createModernCard(CleanPage, 48, 52)
 
 local CleanCardIcon = Instance.new("TextLabel")
 CleanCardIcon.Size = UDim2.new(0, 24, 0, 24)
@@ -5730,7 +5750,7 @@ CleanBadgeText.TextSize = 9
 CleanBadgeText.Parent = CleanStatusBadge
 
 -- Card 2: Toggle Jarak Jauh (Auto TP Kotoran)
-local CleanTpCard = createModernCard(CleanPage, 40, 54)
+local CleanTpCard = createModernCard(CleanPage, 40, 106)
 
 local CleanTpLabel = Instance.new("TextLabel")
 CleanTpLabel.Size = UDim2.new(1, -90, 1, 0)
@@ -5758,7 +5778,7 @@ TpCleanBtn.Parent = CleanTpCard
 Instance.new("UICorner", TpCleanBtn).CornerRadius = UDim.new(0, 6)
 
 -- Card 3: Modern Inputs Container
-local InputsCard = createModernCard(CleanPage, 126, 100)
+local InputsCard = createModernCard(CleanPage, 126, 152)
 
 local function createCyberInput(name, placeholder, defaultValue, labelText, posY)
     local lbl = Instance.new("TextLabel")
@@ -5824,7 +5844,7 @@ Instance.new("UICorner", DetectKosanBtn).CornerRadius = UDim.new(0, 5)
 
 -- Card: Sampah Otomatis (Ambil + Buang) setelah rumah bersih
 do
-    local trashCard = createModernCard(CleanPage, 36, 232)
+    local trashCard = createModernCard(CleanPage, 36, 284)
 
     local trashLabel = Instance.new("TextLabel")
     trashLabel.Size = UDim2.new(1, -90, 1, 0)
@@ -5885,7 +5905,7 @@ end
 
 -- Card: Auto Deteksi Kosan Kita (ID kosan otomatis + hanya bersihkan kotoran di kosan sendiri)
 do
-    local kosanCard = createModernCard(CleanPage, 42, 274)
+    local kosanCard = createModernCard(CleanPage, 42, 326)
 
     local kosanLabel = Instance.new("TextLabel")
     kosanLabel.Size = UDim2.new(1, -90, 0, 16)
@@ -5968,214 +5988,58 @@ do
     refresh()
 end
 
--- Card Terpisah: Toggle Auto Acc Penyewa + Toggle ACC Harga + Setting Harga Min/Max (di tab CLEAN)
+-- Auto Acc Penyewa dipindah ke tab AUTO PENYEWA sendiri
+
+-- Card: Delay Auto Buang Sampah & Tunggu Setelah Buang (di tab CLEAN)
 do
-    local penyewaCard = createModernCard(CleanPage, 174, 322)
+    local delayCard = createModernCard(CleanPage, 84, 328)
 
-    local function makeMiniSwitch(parent, posY, text)
+    local function makeDelayRow(posY, labelText, getValue, setValue)
         local lbl = Instance.new("TextLabel")
-        lbl.Size = UDim2.new(1, -80, 0, 20)
+        lbl.Size = UDim2.new(1, -24, 0, 12)
         lbl.Position = UDim2.new(0, 12, 0, posY)
-        lbl.BackgroundTransparency = 1
-        lbl.Font = Enum.Font.GothamBold
-        lbl.Text = text
-        lbl.TextColor3 = Color3.fromRGB(230, 230, 245)
-        lbl.TextSize = 9.5
-        lbl.TextTruncate = Enum.TextTruncate.AtEnd
-        lbl.TextXAlignment = Enum.TextXAlignment.Left
-        lbl.Parent = parent
-
-        local btn = Instance.new("TextButton")
-        btn.Size = UDim2.new(0, 56, 0, 20)
-        btn.Position = UDim2.new(1, -68, 0, posY)
-        btn.BorderSizePixel = 0
-        btn.Font = Enum.Font.GothamBold
-        btn.TextColor3 = Color3.fromRGB(255, 255, 255)
-        btn.TextSize = 9.5
-        btn.AutoButtonColor = false
-        btn.Parent = parent
-        Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
-        return lbl, btn
-    end
-
-    local function paintMiniSwitch(btn, on)
-        btn.Text = on and "ON" or "OFF"
-        TweenService:Create(btn, TWEEN_FAST, {
-            BackgroundColor3 = on and Color3.fromRGB(16, 185, 129) or Color3.fromRGB(45, 48, 65)
-        }):Play()
-    end
-
-    -- 1. Toggle terpisah: Auto Acc Penyewa (jalan/stop worker)
-    local autoAccLbl, autoAccBtn = makeMiniSwitch(penyewaCard, 6, "🏠 Auto Acc Penyewa")
-    paintMiniSwitch(autoAccBtn, TenantState.Running)
-
-    table.insert(Connections, autoAccBtn.Activated:Connect(function()
-        TenantState.Running = not TenantState.Running
-        paintMiniSwitch(autoAccBtn, TenantState.Running)
-        if TenantState.Running then
-            startTenantWorker()
-        else
-            stopTenantWorker()
-        end
-        onTenantUpdate()
-    end))
-
-    -- 2. Toggle terpisah: ACC Harga Penyewa (filter rentang harga)
-    local accHargaLbl, accHargaBtn = makeMiniSwitch(penyewaCard, 30, "💰 ACC Harga Penyewa")
-    paintMiniSwitch(accHargaBtn, TenantConfig.PriceFilter)
-
-    -- 3. Toggle terpisah: Tolak / Lewati luar rentang harga
-    local tolakLbl, tolakBtn = makeMiniSwitch(penyewaCard, 54, "❌ Tolak Luar Rentang")
-    paintMiniSwitch(tolakBtn, TenantConfig.RejectOutOfRange)
-
-    table.insert(Connections, tolakBtn.Activated:Connect(function()
-        TenantConfig.RejectOutOfRange = not TenantConfig.RejectOutOfRange
-        paintMiniSwitch(tolakBtn, TenantConfig.RejectOutOfRange)
-    end))
-
-    -- Input Harga Min & Max (satuan juta)
-    local function makePriceInput(posX, labelText, defaultVal)
-        local lbl = Instance.new("TextLabel")
-        lbl.Size = UDim2.new(0.5, -18, 0, 12)
-        lbl.Position = UDim2.new(posX, posX == 0 and 12 or 6, 0, 80)
         lbl.BackgroundTransparency = 1
         lbl.Font = Enum.Font.GothamBold
         lbl.Text = labelText
         lbl.TextColor3 = Color3.fromRGB(99, 102, 241)
         lbl.TextSize = 8
         lbl.TextXAlignment = Enum.TextXAlignment.Left
-        lbl.Parent = penyewaCard
+        lbl.Parent = delayCard
 
         local box = Instance.new("TextBox")
-        box.Size = UDim2.new(0.5, -18, 0, 22)
-        box.Position = UDim2.new(posX, posX == 0 and 12 or 6, 0, 93)
+        box.Size = UDim2.new(1, -24, 0, 22)
+        box.Position = UDim2.new(0, 12, 0, posY + 14)
         box.BackgroundColor3 = Color3.fromRGB(15, 16, 24)
         box.BorderSizePixel = 0
         box.TextColor3 = Color3.fromRGB(240, 240, 250)
-        box.Text = tostring(defaultVal)
-        box.PlaceholderText = "juta"
-        box.PlaceholderColor3 = Color3.fromRGB(100, 105, 125)
         box.Font = Enum.Font.Gotham
-        box.TextSize = 9.5
+        box.TextSize = 10
         box.ClearTextOnFocus = false
-        box.Parent = penyewaCard
+        box.Text = tostring(getValue())
+        box.Parent = delayCard
         Instance.new("UICorner", box).CornerRadius = UDim.new(0, 5)
-        local st = Instance.new("UIStroke", box)
-        st.Color = Color3.fromRGB(42, 46, 66)
-        st.Thickness = 1
 
-        table.insert(Connections, box.Focused:Connect(function()
-            TweenService:Create(st, TWEEN_FAST, { Color = Color3.fromRGB(99, 102, 241) }):Play()
-        end))
         table.insert(Connections, box.FocusLost:Connect(function()
-            TweenService:Create(st, TWEEN_FAST, { Color = Color3.fromRGB(42, 46, 66) }):Play()
-        end))
-        return box
-    end
-
-    local minJutaBox = makePriceInput(0, "HARGA MIN (JUTA):", TenantConfig.MinPrice / 1000000)
-    local maxJutaBox = makePriceInput(0.5, "HARGA MAX (JUTA):", TenantConfig.MaxPrice == math.huge and "" or (TenantConfig.MaxPrice / 1000000))
-    maxJutaBox.PlaceholderText = "kosong = ∞"
-
-    local statusHargaLbl = Instance.new("TextLabel")
-    statusHargaLbl.Size = UDim2.new(1, -24, 0, 14)
-    statusHargaLbl.Position = UDim2.new(0, 12, 0, 152)
-    statusHargaLbl.BackgroundTransparency = 1
-    statusHargaLbl.Font = Enum.Font.Gotham
-    statusHargaLbl.Text = TenantState.PriceStatus
-    statusHargaLbl.TextColor3 = Color3.fromRGB(140, 145, 165)
-    statusHargaLbl.TextSize = 8.5
-    statusHargaLbl.TextTruncate = Enum.TextTruncate.AtEnd
-    statusHargaLbl.TextXAlignment = Enum.TextXAlignment.Left
-    statusHargaLbl.Parent = penyewaCard
-
-    local function refreshHargaUI()
-        minJutaBox.Text = tostring(TenantConfig.MinPrice / 1000000)
-        maxJutaBox.Text = TenantConfig.MaxPrice == math.huge and "" or tostring(TenantConfig.MaxPrice / 1000000)
-        if TenantConfig.PriceFilter then
-            TenantState.PriceStatus = string.format(
-                "Rentang: %s - %s",
-                TenantPrice.fmt(TenantConfig.MinPrice),
-                TenantPrice.fmt(TenantConfig.MaxPrice)
-            )
-        else
-            TenantState.PriceStatus = "Filter harga OFF (terima semua)"
-        end
-        statusHargaLbl.Text = TenantState.PriceStatus
-    end
-
-    local function applyHargaInput()
-        local lo = tonumber((string.gsub(string.lower(minJutaBox.Text), "[^%d%.]", "")))
-        local hiText = string.gsub(string.lower(maxJutaBox.Text), "[^%d%.]", "")
-        local hi = tonumber(hiText)
-        if lo then TenantConfig.MinPrice = math.max(0, lo) * 1000000 end
-        if hiText == "" or (hi and hi <= 0) then
-            TenantConfig.MaxPrice = math.huge
-        elseif hi then
-            TenantConfig.MaxPrice = hi * 1000000
-        end
-        if TenantConfig.MinPrice > TenantConfig.MaxPrice then
-            TenantConfig.MinPrice, TenantConfig.MaxPrice = TenantConfig.MaxPrice, TenantConfig.MinPrice
-        end
-        refreshHargaUI()
-        onTenantUpdate()
-    end
-
-    table.insert(Connections, minJutaBox.FocusLost:Connect(applyHargaInput))
-    table.insert(Connections, maxJutaBox.FocusLost:Connect(applyHargaInput))
-
-    -- Preset rentang cepat (juta)
-    local presets = {
-        { "20-40", 20, 40 },
-        { "40-70", 40, 70 },
-        { "60-80", 60, 80 },
-        { "80+", 80, nil },
-    }
-    for i, pr in ipairs(presets) do
-        local pBtn = Instance.new("TextButton")
-        pBtn.Size = UDim2.new(0.25, -9, 0, 22)
-        pBtn.Position = UDim2.new((i - 1) * 0.25, 6, 0, 122)
-        pBtn.BackgroundColor3 = Color3.fromRGB(38, 42, 62)
-        pBtn.BorderSizePixel = 0
-        pBtn.Font = Enum.Font.GothamBold
-        pBtn.Text = pr[1] .. " jt"
-        pBtn.TextColor3 = Color3.fromRGB(220, 224, 245)
-        pBtn.TextSize = 9
-        pBtn.AutoButtonColor = false
-        pBtn.Parent = penyewaCard
-        Instance.new("UICorner", pBtn).CornerRadius = UDim.new(0, 6)
-
-        table.insert(Connections, pBtn.Activated:Connect(function()
-            TenantConfig.MinPrice = pr[2] * 1000000
-            TenantConfig.MaxPrice = pr[3] and (pr[3] * 1000000) or math.huge
-            refreshHargaUI()
-            onTenantUpdate()
+            local n = tonumber(box.Text)
+            if n then setValue(math.clamp(n, 0, 30)) end
+            box.Text = tostring(getValue())
         end))
     end
 
-    table.insert(Connections, accHargaBtn.Activated:Connect(function()
-        TenantConfig.PriceFilter = not TenantConfig.PriceFilter
-        paintMiniSwitch(accHargaBtn, TenantConfig.PriceFilter)
-        refreshHargaUI()
-        onTenantUpdate()
-    end))
-
-    local prevUpdate = onTenantUpdate
-    onTenantUpdate = function()
-        if prevUpdate then prevUpdate() end
-        if autoAccBtn.Parent then paintMiniSwitch(autoAccBtn, TenantState.Running) end
-        if accHargaBtn.Parent then paintMiniSwitch(accHargaBtn, TenantConfig.PriceFilter) end
-        if tolakBtn.Parent then paintMiniSwitch(tolakBtn, TenantConfig.RejectOutOfRange) end
-        if statusHargaLbl.Parent then statusHargaLbl.Text = TenantState.PriceStatus end
-    end
+    makeDelayRow(6, "DELAY AUTO BUANG (DETIK, SEBELUM MULAI BUANG):",
+        function() return TrashConfig.DisposeStartDelay end,
+        function(v) TrashConfig.DisposeStartDelay = v end)
+    makeDelayRow(42, "TUNGGU SETELAH BUANG (DETIK, SEBELUM PINDAH):",
+        function() return TrashConfig.DisposeAfterDelay end,
+        function(v) TrashConfig.DisposeAfterDelay = v end)
 end
 
 -- Toggle Auto Clean Hero Button
 local ToggleCleanBtn = Instance.new("TextButton")
 ToggleCleanBtn.Name = "ToggleCleanBtn"
 ToggleCleanBtn.Size = UDim2.new(1, 0, 0, 42)
-ToggleCleanBtn.Position = UDim2.new(0, 0, 0, 502)
-ToggleCleanBtn.BackgroundColor3 = Color3.fromRGB(180, 15, 35)
+ToggleCleanBtn.Position = UDim2.new(0, 0, 0, 0)
+ToggleCleanBtn.BackgroundColor3 = Color3.fromRGB(190, 40, 150)
 ToggleCleanBtn.BorderSizePixel = 0
 ToggleCleanBtn.Font = Enum.Font.GothamBold
 ToggleCleanBtn.Text = "⚔  START AUTO CLEAN"
@@ -6188,7 +6052,7 @@ Instance.new("UICorner", ToggleCleanBtn).CornerRadius = UDim.new(0, 10)
 local CleanBtnGrad = Instance.new("UIGradient", ToggleCleanBtn)
 CleanBtnGrad.Rotation = 45
 CleanBtnGrad.Color = ColorSequence.new({
-    ColorSequenceKeypoint.new(0, Color3.fromRGB(220, 20, 50)),
+    ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 62, 165)),
     ColorSequenceKeypoint.new(1, Color3.fromRGB(140, 10, 30))
 })
 
@@ -6273,7 +6137,7 @@ local ToggleAfkBtn = Instance.new("TextButton")
 ToggleAfkBtn.Name = "ToggleAfkBtn"
 ToggleAfkBtn.Size = UDim2.new(1, 0, 0, 42)
 ToggleAfkBtn.Position = UDim2.new(0, 0, 1, -44)
-ToggleAfkBtn.BackgroundColor3 = Color3.fromRGB(180, 15, 35)
+ToggleAfkBtn.BackgroundColor3 = Color3.fromRGB(190, 40, 150)
 ToggleAfkBtn.BorderSizePixel = 0
 ToggleAfkBtn.Font = Enum.Font.GothamBold
 ToggleAfkBtn.Text = "⚔  START ANTI AFK"
@@ -8348,20 +8212,20 @@ local Footer = Instance.new("Frame")
 Footer.Name = "Footer"
 Footer.Size = UDim2.new(1, 0, 0, 22)
 Footer.Position = UDim2.new(0, 0, 1, -22)
-Footer.BackgroundColor3 = Color3.fromRGB(10, 4, 14)
+Footer.BackgroundColor3 = Color3.fromRGB(18, 6, 30)
 Footer.BorderSizePixel = 0
 Footer.Parent = MainFrame
 
 local FooterStroke = Instance.new("UIStroke", Footer)
-FooterStroke.Color = Color3.fromRGB(100, 15, 25)
+FooterStroke.Color = Color3.fromRGB(0, 210, 200)
 FooterStroke.Thickness = 1
 
 local FooterLabel = Instance.new("TextLabel")
 FooterLabel.Size = UDim2.new(1, -120, 1, 0)
 FooterLabel.BackgroundTransparency = 1
 FooterLabel.Font = Enum.Font.GothamBold
-FooterLabel.Text = "⚔ 呪術廻戦  •  smith ganteng  •  呪術廻戦 ⚔"
-FooterLabel.TextColor3 = Color3.fromRGB(180, 20, 40)
+FooterLabel.Text = "SMITH GANTENG"
+FooterLabel.TextColor3 = Color3.fromRGB(0, 230, 220)
 FooterLabel.TextSize = 10
 FooterLabel.Parent = Footer
 
@@ -8543,7 +8407,7 @@ local TAB_MAP = {
 --   * SEWA   : Auto Acc Penyewa + Auto Spin dinyalakan di blok TenantPage
 --   * AFK    : toggleAntiAfk() dipanggil otomatis saat load
 --   * DETECT : AntiDetect.cfg (Enabled/TpJitter/DelayJitter/RateLimit) default true
-for _, key in ipairs({ "Tenant", "Afk", "Detect" }) do
+for _, key in ipairs({ "Afk", "Detect" }) do
     TAB_MAP[key].btn.Visible = false
 end
 TabBar.CanvasSize = UDim2.new(0, 0, 0, 6 * 36 + 10) -- 6 tab terlihat
@@ -8836,7 +8700,7 @@ local function updateJamUI()
         JamBadge.BackgroundColor3 = Color3.fromRGB(30, 33, 46)
         JamBtnGrad.Color = ColorSequence.new({
             ColorSequenceKeypoint.new(0, Color3.fromRGB(244, 63, 94)),
-            ColorSequenceKeypoint.new(1, Color3.fromRGB(180, 15, 35))
+            ColorSequenceKeypoint.new(1, Color3.fromRGB(190, 40, 150))
         })
     end
 end
@@ -8881,6 +8745,23 @@ end)
 JamAjaibHub.State.Running = false
 JamAjaibHub.stopWorker()
 updateJamUI()
+
+-- ========================================================
+-- TRANSPARANSI TETAP 30% (tanpa tombol pengaturan)
+-- ========================================================
+do
+    local GLASS_LEVEL = 0.3
+
+    for _, card in ipairs(_G.IK_GLASS or {}) do
+        if card and card.Parent then card.BackgroundTransparency = GLASS_LEVEL end
+    end
+    MainFrame.BackgroundTransparency = GLASS_LEVEL
+    Header.BackgroundTransparency = GLASS_LEVEL
+    TabBar.BackgroundTransparency = GLASS_LEVEL
+    Footer.BackgroundTransparency = GLASS_LEVEL
+    SunsetBg.BackgroundTransparency = GLASS_LEVEL
+    BgOverlay.BackgroundTransparency = 0.45 + GLASS_LEVEL * 0.3
+end
 
 -- Minimize & Restore Window Animation
 local isMinimized = false
