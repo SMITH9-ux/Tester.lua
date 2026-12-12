@@ -1,4 +1,6 @@
 
+
+-- SERVICES
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -14,11 +16,17 @@ if not okVirtualUser then VirtualUser = nil end
 local LocalPlayer = Players.LocalPlayer
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 
-
+-- ========================================================
+-- CONFIGURATION & STATE
+-- ========================================================
 local isScriptRunning = true
 local Connections = {}
 
-
+-- ========================================================
+-- INDEKS RINGAN (ANTI-LAG): daftar TextLabel/TextButton di PlayerGui dan ValueBase di LocalPlayer
+-- Dibangun sekali, lalu diperbarui lewat event. Menggantikan GetDescendants() berulang yang
+-- membuat tabel ribuan objek dan memicu garbage collection (penyebab FPS turun).
+-- ========================================================
 local GuiTexts = {}      -- set: [TextLabel|TextButton] = true
 local PlayerValues = {}  -- set: [ValueBase] = true
 do
@@ -241,7 +249,7 @@ end
 local CleanConfig = {
     TargetName = "kotoran",
     TargetMaterial = Enum.Material.Plastic,
-    DefaultKosanID = "8833771934_19",
+    DefaultKosanID = "", -- kosong: ID owner dideteksi otomatis dari kosan sendiri
     DefaultRadius = 9999, -- Default Jarak Jauh (9999 studs untuk jangkauan global)
     DefaultLoop = 0.1, -- Dipercepat dari 0.5s ke 0.1s
     MinLoopInterval = 0.02,
@@ -262,7 +270,10 @@ local CleanState = {
 
 local function parseKosanID(idString)
     local parts = string.split(tostring(idString), "_")
-    return parts[1] or "-", parts[2] or "-"
+    local a, b = parts[1], parts[2]
+    if a == nil or a == "" then a = "-" end
+    if b == nil or b == "" then b = "-" end
+    return a, b
 end
 CleanState.KosanOwner, CleanState.RoomNumber = parseKosanID(CleanState.CurrentKosanID)
 
@@ -271,7 +282,7 @@ CleanState.KosanOwner, CleanState.RoomNumber = parseKosanID(CleanState.CurrentKo
 -- ========================================================
 -- Mencari model/folder kosan di Workspace yang ID atau attribute-nya cocok
 -- dengan UserId milik kita sendiri (format umum game ini: "UserID_RoomID",
--- contoh "8833771934_19"), lalu mengisi CleanState otomatis.
+-- contoh "UserID_RoomID"), lalu mengisi CleanState otomatis.
 -- CATATAN: ini pencarian berdasarkan pola nama/attribute yang sudah dipakai
 -- di bagian lain script (lihat extractKosanId & isOwnedByMe). Kalau struktur
 -- kosan di game berbeda dari dugaan, hasilnya bisa tidak ketemu — di situasi
@@ -1074,6 +1085,26 @@ end
 -- BACKGROUND WORKERS (DILENGKAPI JARAK JAUH)
 -- ========================================================
 local isPlantRunning = false
+
+-- Posisi plot yang berhasil ditanam (dipakai Auto Siram). Key = "x,y,z"
+local PlantedPlots = {}
+local PlantedOrder = {}
+local function recordPlantedPlot(pos)
+    local key = string.format("%.1f,%.1f,%.1f", pos.X, pos.Y, pos.Z)
+    if not PlantedPlots[key] then
+        table.insert(PlantedOrder, key)
+    end
+    PlantedPlots[key] = { pos = pos, fails = 0 }
+end
+local function forgetPlantedPlot(key)
+    PlantedPlots[key] = nil
+    for i, k in ipairs(PlantedOrder) do
+        if k == key then
+            table.remove(PlantedOrder, i)
+            break
+        end
+    end
+end
 local plantThread = nil
 
 local function executePlantCycle()
@@ -1123,11 +1154,13 @@ local function executePlantCycle()
         end
 
         if tanamRF then
-            local plantSuccess, plantErr = pcall(function()
+            local plantSuccess, plantRes = pcall(function()
                 return tanamRF:InvokeServer(PlantConfig.CROP_NAME, plotPos)
             end)
             if not plantSuccess then
-                warn(string.format("[AutoFarm Error]: Plot #%d gagal: %s", index, tostring(plantErr)))
+                warn(string.format("[AutoFarm Error]: Plot #%d gagal: %s", index, tostring(plantRes)))
+            elseif plantRes ~= false then
+                recordPlantedPlot(plotPos)
             end
         end
 
@@ -4522,7 +4555,7 @@ local JamAjaibHub = (function()
         return v
     end
 
-    -- Ekstraksi KosanID (mis. "8833771934_19" atau ID numerik)
+    -- Ekstraksi KosanID (mis. "UserID_RoomID" atau ID numerik)
     local function extractKosanId(obj)
         if not obj then return "Unknown" end
         local okAttr, attrs = pcall(function() return obj:GetAttributes() end)
@@ -5274,6 +5307,215 @@ PlantBtnGrad.Color = ColorSequence.new({
     ColorSequenceKeypoint.new(0, Color3.fromRGB(220, 20, 50)),
     ColorSequenceKeypoint.new(1, Color3.fromRGB(140, 10, 30))
 })
+
+-- ========================================================
+-- AUTO SIRAM (TanamService.RF.Siram) + DETEKSI ID OTOMATIS
+-- ========================================================
+local siramRF = nil
+local SiramState = {
+    Running = false, Thread = nil, Id = nil,
+    Ok = 0, Fail = 0, Interval = 1.0, LastStatus = "IDLE",
+}
+local BIBIT_TOOL_KEYWORD = "waterspray"
+
+-- ID bibit dibaca dari nama objek Cabai_<id> / Bibit..._<id> (pola sama dengan Domba_<id>)
+local function bibitIdFromName(name)
+    local str = tostring(name)
+    local lname = string.lower(str)
+    if string.sub(lname, 1, 5) ~= "cabai" and string.sub(lname, 1, 5) ~= "bibit" then return nil end
+    local id = string.match(str, "^[^_]+_(.+)$")
+    if id and id ~= "" then return id end
+    return nil
+end
+
+local function detectBibitId()
+    local votes = {}
+    local function vote(id, w)
+        votes[id] = (votes[id] or 0) + w
+    end
+    local function scanRoot(r)
+        local n = 0
+        for _, obj in ipairs(r:GetDescendants()) do
+            n += 1
+            if n % 2000 == 0 then task.wait() end
+            local id = bibitIdFromName(obj.Name)
+            if id then vote(id, 3) end
+            for k, v in pairs(obj:GetAttributes()) do
+                local lk = string.lower(tostring(k))
+                if type(v) == "string" and v ~= "" and (string.find(lk, "bibit", 1, true)
+                    or string.find(lk, "seed", 1, true) or string.find(lk, "tanam", 1, true)) then
+                    vote(v, 2)
+                end
+            end
+        end
+    end
+
+    -- prioritas kosan sendiri, lalu seluruh Workspace bila belum ketemu
+    local root = (CleanState.KosanModel and CleanState.KosanModel.Parent) and CleanState.KosanModel or Workspace
+    scanRoot(root)
+    if next(votes) == nil and root ~= Workspace then scanRoot(Workspace) end
+    if LocalPlayer.Character then scanRoot(LocalPlayer.Character) end
+    local bp = LocalPlayer:FindFirstChildOfClass("Backpack")
+    if bp then scanRoot(bp) end
+
+    local best, bestVotes = nil, 0
+    for id, n in pairs(votes) do
+        if n > bestVotes then best, bestVotes = id, n end
+    end
+    return best
+end
+
+-- Auto equip Waterspray dari Backpack via Humanoid:EquipTool (skip bila sudah dipegang)
+local function equipWaterspray()
+    local char = LocalPlayer.Character
+    if not char then return false end
+    local function isWaterspray(item)
+        return item:IsA("Tool") and string.find(string.lower(item.Name), BIBIT_TOOL_KEYWORD, 1, true) ~= nil
+    end
+    for _, item in ipairs(char:GetChildren()) do
+        if isWaterspray(item) then return true end
+    end
+    local bp = LocalPlayer:FindFirstChildOfClass("Backpack")
+    local hum = char:FindFirstChildOfClass("Humanoid")
+    if bp and hum then
+        for _, item in ipairs(bp:GetChildren()) do
+            if isWaterspray(item) then
+                pcall(function() hum:EquipTool(item) end)
+                task.wait(0.15)
+                return true
+            end
+        end
+    end
+    return false
+end
+
+-- Siram: pegang Waterspray dulu, lalu TanamService.RF.Siram(ID_BIBIT)
+local function siramInvoke(id)
+    if not equipWaterspray() then return false, "Waterspray tidak ada di tas" end
+    siramRF = siramRF or resolvePlantRemote("Siram")
+    if not siramRF then return false, "remote Siram tidak ditemukan" end
+    local ok, res = pcall(function() return siramRF:InvokeServer(id) end)
+    if not ok then return false, tostring(res) end
+    if type(res) == "table" and res.ok == nil and type(res[1]) == "table" then res = res[1] end
+    if type(res) == "table" and res.ok == true then
+        return true, res.tumbuh == true
+    end
+    return false, "respon tidak sesuai"
+end
+
+-- Card Auto Siram
+local SiramCard = createModernCard(PlantPage, 40, 262)
+
+local SiramLabel = Instance.new("TextLabel")
+SiramLabel.Size = UDim2.new(1, -90, 1, 0)
+SiramLabel.Position = UDim2.new(0, 12, 0, 0)
+SiramLabel.BackgroundTransparency = 1
+SiramLabel.Font = Enum.Font.GothamBold
+SiramLabel.Text = "🚿 Auto Siram  |  IDLE"
+SiramLabel.TextColor3 = Color3.fromRGB(230, 230, 245)
+SiramLabel.TextSize = 10
+SiramLabel.TextTruncate = Enum.TextTruncate.AtEnd
+SiramLabel.TextXAlignment = Enum.TextXAlignment.Left
+SiramLabel.Parent = SiramCard
+
+local SiramBtn = Instance.new("TextButton")
+SiramBtn.Name = "SiramBtn"
+SiramBtn.Size = UDim2.new(0, 60, 0, 24)
+SiramBtn.Position = UDim2.new(1, -72, 0.5, -12)
+SiramBtn.BackgroundColor3 = Color3.fromRGB(45, 48, 65)
+SiramBtn.BorderSizePixel = 0
+SiramBtn.Font = Enum.Font.GothamBold
+SiramBtn.Text = "OFF"
+SiramBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+SiramBtn.TextSize = 10
+SiramBtn.AutoButtonColor = false
+SiramBtn.Parent = SiramCard
+Instance.new("UICorner", SiramBtn).CornerRadius = UDim.new(0, 6)
+
+local function setSiramLabel(text)
+    SiramState.LastStatus = text
+    SiramLabel.Text = "🚿 Auto Siram  |  " .. text
+end
+
+local function stopSiram()
+    SiramState.Running = false
+    if SiramState.Thread then
+        task.cancel(SiramState.Thread)
+        SiramState.Thread = nil
+    end
+    SiramBtn.Text = "OFF"
+    SiramBtn.BackgroundColor3 = Color3.fromRGB(45, 48, 65)
+    setSiramLabel("IDLE")
+end
+
+local function startSiram()
+    SiramState.Running = true
+    SiramBtn.Text = "ON"
+    SiramBtn.BackgroundColor3 = Color3.fromRGB(16, 185, 129)
+    SiramState.Thread = task.spawn(function()
+        local lastDetect = -999
+        while SiramState.Running and isScriptRunning do
+            -- Mode utama: siram ke posisi (vector) setiap plot yang sudah ditanam
+            local targets = {}
+            for _, key in ipairs(PlantedOrder) do
+                local rec = PlantedPlots[key]
+                if rec then table.insert(targets, { key = key, rec = rec }) end
+            end
+
+            if #targets > 0 then
+                for _, t in ipairs(targets) do
+                    if not (SiramState.Running and isScriptRunning) then break end
+                    local ok, info = siramInvoke(t.rec.pos)
+                    if ok then
+                        t.rec.fails = 0
+                        SiramState.Ok += 1
+                        setSiramLabel(string.format("✅ %d plot | tumbuh=%s | sukses %d", #targets, tostring(info), SiramState.Ok))
+                    else
+                        t.rec.fails += 1
+                        setSiramLabel(string.format("⚠ plot %s | %s (%d/5)", t.key, tostring(info), t.rec.fails))
+                        if t.rec.fails >= 5 then forgetPlantedPlot(t.key) end
+                    end
+                    task.wait(0.1)
+                end
+            elseif not SiramState.Id then
+                -- Cadangan: belum ada plot tertanam, coba ID bibit dari nama objek
+                if os.clock() - lastDetect < 30 then
+                    setSiramLabel("⏳ Menunggu plot ditanam")
+                    task.wait(1)
+                else
+                    lastDetect = os.clock()
+                    setSiramLabel("🔎 Mendeteksi ID bibit...")
+                    SiramState.Id = detectBibitId()
+                    if not SiramState.Id then
+                        setSiramLabel("❌ Belum ada plot tertanam")
+                    end
+                end
+            else
+                local ok, info = siramInvoke(SiramState.Id)
+                if ok then
+                    SiramState.Ok += 1
+                    SiramState.Fail = 0
+                    setSiramLabel(string.format("✅ %s | tumbuh=%s | sukses %d", SiramState.Id, tostring(info), SiramState.Ok))
+                else
+                    SiramState.Fail += 1
+                    setSiramLabel(string.format("⚠ %s | %s (%d/5)", SiramState.Id, tostring(info), SiramState.Fail))
+                    if SiramState.Fail >= 5 then
+                        SiramState.Id = nil
+                        SiramState.Fail = 0
+                    end
+                end
+            end
+
+            local wait = SiramState.Interval
+            if AntiDetect and AntiDetect.cfg.Enabled then wait = AntiDetect.jitterDelay(wait) end
+            task.wait(wait)
+        end
+    end)
+end
+
+table.insert(Connections, SiramBtn.Activated:Connect(function()
+    if SiramState.Running then stopSiram() else startSiram() end
+end))
 
 -- ========================================================
 -- TAB 2: AUTO CLEAN PAGE
@@ -8457,6 +8699,7 @@ local function shutdown()
     safeStop(function() if GoatDungAuto and GoatDungAuto.stop then GoatDungAuto.stop() end end)
     safeStop(function() if TernakHub and TernakHub.stopAll then TernakHub.stopAll() end end)
     safeStop(function() if BlindboxHub and BlindboxHub.stopAll then BlindboxHub.stopAll() end end)
+    safeStop(function() if stopSiram then stopSiram() end end)
 
     for _, conn in ipairs(Connections) do
         if conn and conn.Disconnect then
