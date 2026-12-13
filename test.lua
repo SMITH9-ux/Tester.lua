@@ -99,7 +99,7 @@ local PlantConfig = {
     BUY_COUNT = 100,
     INTER_ACTION_DELAY = 0.15,
     CYCLE_COOLDOWN = 0.10,
-    DEFAULT_LAHAN = "Semua Lahan",
+    DEFAULT_LAHAN = "Semua Plot 4",
     USE_TELEPORT = true, -- Auto TP: teleport ke tiap plot sebelum menanam
     TP_SETTLE_DELAY = 0.05, -- jeda singkat setelah teleport sebelum tanam
     PLOT4_RADIUS = 1000, -- radius (studs) auto plant khusus Plot 4; plot di luar radius dilewati
@@ -142,54 +142,6 @@ local LAHAN_LIST = {
         Vector3.new(-592.9701538085938, 15.5, -228.72628784179688),
         Vector3.new(-609.5208740234375, 15.5, -228.6973114013672),
     },
-    ["Lahan Kanan 1"] = {
-        Vector3.new(-618.5881958007812, 15.499999046325684, -252.45172119140625),
-        Vector3.new(-632.3125, 15.499999046325684, -253.161865234375),
-        Vector3.new(-590.6769409179688, 15.500000953674316, -247.18519592285156),
-        Vector3.new(-603.5460815429688, 15.500000953674316, -251.08877563476562),
-    },
-    ["Lahan Kanan 2"] = {
-        Vector3.new(-517.0890502929688, 15.5, -250.7201690673828),
-        Vector3.new(-531.0599975585938, 15.500000953674316, -252.03182983398438),
-        Vector3.new(-544.1796264648438, 15.5, -251.0286407470703),
-        Vector3.new(-556.2644653320312, 15.5, -244.6540069580078),
-    },
-    ["Lahan Kanan 3"] = {
-        Vector3.new(-482.7235107421875, 15.499999046325684, -248.57882690429688),
-        Vector3.new(-470.6371765136719, 15.5, -249.12124633789062),
-        Vector3.new(-456.2996520996094, 15.5, -248.90750122070312),
-        Vector3.new(-443.5169982910156, 15.5, -249.10556030273438),
-    },
-    ["Lahan Kanan 4"] = {
-        Vector3.new(-408.9349060058594, 15.5, -252.46971130371094),
-        Vector3.new(-397.1911315917969, 15.5, -249.8361358642578),
-        Vector3.new(-382.33148193359375, 15.5, -242.9317626953125),
-        Vector3.new(-370.10791015625, 15.5, -239.33607482910156),
-    },
-    ["Lahan Kiri 1"] = {
-        Vector3.new(-630.9166259765625, 15.5, -321.91656494140625),
-        Vector3.new(-618.759521484375, 15.5, -324.889892578125),
-        Vector3.new(-604.3545532226562, 15.5, -323.1783752441406),
-        Vector3.new(-590.7984619140625, 15.5, -320.9075012207031),
-    },
-    ["Lahan Kiri 2"] = {
-        Vector3.new(-557.5001831054688, 15.5, -314.1703186035156),
-        Vector3.new(-544.183837890625, 15.5, -316.4648132324219),
-        Vector3.new(-530.4700927734375, 15.5, -317.07122802734375),
-        Vector3.new(-516.580322265625, 15.500000953674316, -316.50634765625),
-    },
-    ["Lahan Kiri 3"] = {
-        Vector3.new(-516.580322265625, 15.500000953674316, -316.50634765625),
-        Vector3.new(-470.6393127441406, 15.5, -326.2953186035156),
-        Vector3.new(-456.388916015625, 15.500000953674316, -322.6510925292969),
-        Vector3.new(-443.1785888671875, 15.5, -319.5091247558594),
-    },
-    ["Lahan Kiri 4"] = {
-        Vector3.new(-410.2164306640625, 15.5, -298.1622619628906),
-        Vector3.new(-396.0249938964844, 15.499999046325684, -300.63201904296875),
-        Vector3.new(-382.8375244140625, 15.5, -301.8544006347656),
-        Vector3.new(-368.1260070800781, 15.5, -305.3680419921875),
-    },
 }
 
 local function mergePlotGroups(names)
@@ -206,17 +158,6 @@ local function mergePlotGroups(names)
 end
 
 local LAHAN_CATEGORIES = {
-    "Semua Lahan",
-    "Semua Kanan",
-    "Semua Kiri",
-    "Lahan Kanan 1",
-    "Lahan Kanan 2",
-    "Lahan Kanan 3",
-    "Lahan Kanan 4",
-    "Lahan Kiri 1",
-    "Lahan Kiri 2",
-    "Lahan Kiri 3",
-    "Lahan Kiri 4",
     "Semua Plot 4",
     "Plot 4 Kanan 1",
     "Plot 4 Kanan 2",
@@ -225,22 +166,7 @@ local LAHAN_CATEGORIES = {
 }
 
 local LAHAN_PRESETS = {
-    ["Semua Lahan"] = mergePlotGroups({
-        "Lahan Kanan 1", "Lahan Kanan 2", "Lahan Kanan 3", "Lahan Kanan 4",
-        "Lahan Kiri 1", "Lahan Kiri 2", "Lahan Kiri 3", "Lahan Kiri 4"
-    }),
-    ["Semua Kanan"] = mergePlotGroups({"Lahan Kanan 1", "Lahan Kanan 2", "Lahan Kanan 3", "Lahan Kanan 4"}),
-    ["Semua Kiri"]  = mergePlotGroups({"Lahan Kiri 1", "Lahan Kiri 2", "Lahan Kiri 3", "Lahan Kiri 4"}),
-    ["Lahan Kanan 1"] = LAHAN_LIST["Lahan Kanan 1"],
-    ["Lahan Kanan 2"] = LAHAN_LIST["Lahan Kanan 2"],
-    ["Lahan Kanan 3"] = LAHAN_LIST["Lahan Kanan 3"],
-    ["Lahan Kanan 4"] = LAHAN_LIST["Lahan Kanan 4"],
-    ["Lahan Kiri 1"]  = LAHAN_LIST["Lahan Kiri 1"],
-    ["Lahan Kiri 2"]  = LAHAN_LIST["Lahan Kiri 2"],
-    ["Lahan Kiri 3"]  = LAHAN_LIST["Lahan Kiri 3"],
-    ["Lahan Kiri 4"]  = LAHAN_LIST["Lahan Kiri 4"],
-    -- Plot 4: terpisah, tidak masuk "Semua Lahan"
-    ["Semua Plot 4"]  = mergePlotGroups({"Plot 4 Kanan 1", "Plot 4 Kanan 2", "Plot 4 Kiri A", "Plot 4 Kiri B"}),
+    ["Semua Plot 4"]   = mergePlotGroups({"Plot 4 Kanan 1", "Plot 4 Kanan 2", "Plot 4 Kiri A", "Plot 4 Kiri B"}),
     ["Plot 4 Kanan 1"] = LAHAN_LIST["Plot 4 Kanan 1"],
     ["Plot 4 Kanan 2"] = LAHAN_LIST["Plot 4 Kanan 2"],
     ["Plot 4 Kiri A"]  = LAHAN_LIST["Plot 4 Kiri A"],
@@ -5520,7 +5446,7 @@ PlantBtnGrad.Color = ColorSequence.new({
 local siramRF = nil
 local SiramState = {
     Running = false, Thread = nil, Ids = {}, Fails = {},
-    Ok = 0, Interval = 1.0, LastStatus = "IDLE",
+    Ok = 0, Interval = 0.2, LastStatus = "IDLE", Pending = {}, TeleportNear = true, Cool = {},
 }
 local BIBIT_TOOL_KEYWORD = "waterspray"
 
@@ -5546,6 +5472,7 @@ local function detectBibitIds()
         end
     end
 
+    -- Titik tanam (Vector3) dari LAHAN_LIST: hanya bibit di dekat titik ini yang disiram
     local plotPositions = {}
     for _, plots in pairs(LAHAN_LIST) do
         for _, p in ipairs(plots) do
@@ -5556,33 +5483,59 @@ local function detectBibitIds()
 
     local radius = PlantConfig.PLOT_DETECT_RADIUS or 8
     local r2 = radius * radius
-    local function nearPlot(pos)
-        for _, p in ipairs(plotPositions) do
+    local function nearestPlot(pos)
+        local bestI, bestD = nil, math.huge
+        for i, p in ipairs(plotPositions) do
             local dx, dz = pos.X - p.X, pos.Z - p.Z
-            if dx * dx + dz * dz <= r2 then return true end
+            local d = dx * dx + dz * dz
+            if d < bestD then bestD, bestI = d, i end
         end
-        return false
+        if bestI and bestD <= r2 then return bestI, bestD end
+        return nil, nil
     end
 
+    -- satu titik tanam = satu bibit (model): simpan kandidat paling dekat per titik
+    local best = {}
+    local function consider(pi, pd, id)
+        if not id or id == "" then return end
+        local cur = best[pi]
+        if not cur or pd < cur.d then best[pi] = { id = id, d = pd } end
+    end
+
+    local folder = workspace:FindFirstChild("TanamLokal")
+    if not folder then
+        SiramState.Diag = { cands = 0, plots = #plotPositions, minD = -1, folder = false }
+        return ids
+    end
+    local source = folder:GetDescendants()
     local char = LocalPlayer.Character
     local n = 0
-    for _, obj in ipairs(getWorldDescendants()) do
+    local candCount, minD = 0, math.huge
+    for _, obj in ipairs(source) do
         n += 1
         if n % 2000 == 0 then task.wait() end
-        if (obj:IsA("BasePart") or obj:IsA("Model")) and not (char and obj:IsDescendantOf(char)) then
+        local isCand
+        if folder then
+            isCand = obj:IsA("Model")
+        else
+            isCand = obj:IsA("BasePart") or obj:IsA("Model")
+        end
+        if isCand and not (char and obj:IsDescendantOf(char)) then
             local pos = obj:IsA("BasePart") and obj.Position or obj:GetPivot().Position
-            if pos and nearPlot(pos) then
-                add(bibitIdFromName(obj.Name))
-                for k, v in pairs(obj:GetAttributes()) do
-                    local lk = string.lower(tostring(k))
-                    if type(v) == "string" and v ~= "" and (string.find(lk, "bibit", 1, true)
-                        or string.find(lk, "seed", 1, true) or string.find(lk, "tanam", 1, true)) then
-                        add(v)
-                    end
-                end
+            candCount += 1
+            for _, p in ipairs(plotPositions) do
+                local dd = (pos.X - p.X) ^ 2 + (pos.Z - p.Z) ^ 2
+                if dd < minD then minD = dd end
+            end
+            local pi, pd = nearestPlot(pos)
+            if pi then
+                consider(pi, pd, obj)
             end
         end
     end
+
+    for _, c in pairs(best) do add(c.id) end
+    SiramState.Diag = { cands = candCount, plots = #plotPositions, minD = math.sqrt(minD), folder = folder ~= nil }
     return ids
 end
 
@@ -5602,7 +5555,7 @@ local function equipWaterspray()
         for _, item in ipairs(bp:GetChildren()) do
             if isWaterspray(item) then
                 pcall(function() hum:EquipTool(item) end)
-                task.wait(0.15)
+                task.wait(0.05)
                 return true
             end
         end
@@ -5611,17 +5564,74 @@ local function equipWaterspray()
 end
 
 -- Siram: pegang Waterspray dulu, lalu TanamService.RF.Siram(ID_BIBIT)
+-- Ringkas isi respon server untuk ditampilkan / dicatat
+local function summarizeResp(v)
+    if type(v) ~= "table" then return tostring(v) end
+    local parts, n = {}, 0
+    for k, x in pairs(v) do
+        n += 1
+        if n > 5 then break end
+        table.insert(parts, tostring(k) .. "=" .. tostring(x))
+    end
+    return "{" .. table.concat(parts, ", ") .. "}"
+end
+
 local function siramInvoke(id)
     if not equipWaterspray() then return false, "Waterspray tidak ada di tas" end
     siramRF = siramRF or resolvePlantRemote("Siram")
     if not siramRF then return false, "remote Siram tidak ditemukan" end
     local ok, res = pcall(function() return siramRF:InvokeServer(id) end)
     if not ok then return false, tostring(res) end
-    if type(res) == "table" and res.ok == nil and type(res[1]) == "table" then res = res[1] end
-    if type(res) == "table" and res.ok == true then
-        return true, res.tumbuh == true
+
+    -- normalisasi bentuk respon: true, {ok=true}, {success=true}, atau {{ok=true}}
+    local data = res
+    if type(data) == "table" and data.ok == nil and data.success == nil and type(data[1]) == "table" then
+        data = data[1]
     end
-    return false, "respon tidak sesuai"
+    local success = (data == true)
+        or (type(data) == "table" and (data.ok == true or data.success == true))
+    if success then
+        return true, (type(data) == "table" and data.tumbuh == true)
+    end
+
+    -- gagal: catat respon asli sekali untuk diagnosis, lalu kembalikan pesannya
+    if not SiramState.LoggedResp and not (type(data) == "table" and data.ok == false) then
+        SiramState.LoggedResp = true
+        warn("[Siram] respon server tidak dikenali: " .. summarizeResp(res) .. " | id=" .. tostring(id))
+    end
+    local msg = (type(data) == "table" and (data.message or data.msg or data.reason)) or summarizeResp(data)
+    return false, "respon: " .. tostring(msg)
+end
+
+-- Siram satu bibit: ID pendek dulu, kalau ditolak coba UUID penuh sekali
+-- Dekatkan karakter ke bibit sebelum siram (server bisa mengecek jarak), lalu kirim instance bibit
+local function trySiram(id)
+    if (SiramState.Cool[id] or 0) > os.clock() then
+        return false, "jeda setelah ditolak"
+    end
+    if SiramState.TeleportNear and typeof(id) == "Instance" and id.Parent then
+        local pos = id:IsA("BasePart") and id.Position or id:GetPivot().Position
+        local char = LocalPlayer.Character
+        local hrp = char and char:FindFirstChild("HumanoidRootPart")
+        if hrp and (hrp.Position - pos).Magnitude > 10 then
+            pcall(function() safeTeleport(pos + Vector3.new(0, 0, 3)) end)
+            task.wait(0.15)
+        end
+    end
+    local ok, info = siramInvoke(id)
+    if not ok then SiramState.Cool[id] = os.clock() + 10 end
+    -- log 10 percobaan pertama: hasil server dan tool yang sedang dipegang (untuk dibandingkan dengan siram manual)
+    SiramState.DebugCount = (SiramState.DebugCount or 0) + 1
+    if SiramState.DebugCount <= 10 then
+        local char = LocalPlayer.Character
+        local tool = char and char:FindFirstChildOfClass("Tool")
+        print(string.format("[Siram] #%d %s -> ok=%s info=%s | tool=%s",
+            SiramState.DebugCount,
+            typeof(id) == "Instance" and id.Name or tostring(id),
+            tostring(ok), tostring(info),
+            tool and tool.Name or "tidak ada"))
+    end
+    return ok, info
 end
 
 -- Card Auto Siram
@@ -5675,30 +5685,46 @@ local function startSiram()
     SiramBtn.BackgroundColor3 = Color3.fromRGB(16, 185, 129)
     SiramState.Thread = task.spawn(function()
         local lastDetect = -999
+        local lastDiag = -999
         while SiramState.Running and isScriptRunning do
             -- tambahkan bibit baru (tanaman yang baru ditanam) maksimal tiap 30 detik
-            if os.clock() - lastDetect >= 30 then
+            -- baca ulang bibit yang ada sekarang (dibatasi 2 detik agar tidak membebani game)
+            if os.clock() - lastDetect >= 2 then
                 lastDetect = os.clock()
-                local seen = {}
-                for _, id in ipairs(SiramState.Ids) do seen[id] = true end
-                for _, id in ipairs(detectBibitIds()) do
-                    if not seen[id] then
-                        seen[id] = true
-                        SiramState.Fails[id] = 0
-                        table.insert(SiramState.Ids, id)
-                    end
-                end
+                SiramState.Ids = detectBibitIds()
             end
 
             if #SiramState.Ids == 0 then
-                setSiramLabel("❌ bibit kosan sendiri belum ketemu, cek ulang nanti")
+                if os.clock() - lastDiag >= 10 then
+                    lastDiag = os.clock()
+                    local d = SiramState.Diag or {}
+                    if d.folder == false then
+                        print("[Siram] folder workspace.TanamLokal tidak ditemukan")
+                    else
+                        print(string.format("[Siram] 0 bibit dalam radius %d studs dari %d titik tanam. Model di TanamLokal: %d, jarak terdekat: %.1f studs",
+                            PlantConfig.PLOT_DETECT_RADIUS or 8, d.plots or 0, d.cands or 0, d.minD or -1))
+                    end
+                end
+                if #SiramState.Pending > 0 then
+                    -- ID muncul setelah disiram: coba siram TitikTanam langsung, lalu scan ulang
+                    equipWaterspray()
+                    for _, inst in ipairs(SiramState.Pending) do
+                        if not (SiramState.Running and isScriptRunning) then break end
+                        if inst.Parent then
+                            siramInvoke(inst)
+                        end
+                        task.wait(0.05)
+                    end
+                    lastDetect = -999
+                    setSiramLabel(string.format("🌱 %d TitikTanam menunggu ID setelah disiram", #SiramState.Pending))
+                end
                 task.wait(1)
             else
                 local lastErr, okCount = nil, 0
                 -- siram SEMUA bibit, bergiliran
                 for _, id in ipairs(SiramState.Ids) do
                     if not (SiramState.Running and isScriptRunning) then break end
-                    local ok, info = siramInvoke(id)
+                    local ok, info = trySiram(id)
                     if ok then
                         SiramState.Ok += 1
                         okCount += 1
@@ -5707,13 +5733,13 @@ local function startSiram()
                         SiramState.Fails[id] = (SiramState.Fails[id] or 0) + 1
                         lastErr = info
                     end
-                    task.wait(0.15)
+                    task.wait(0.05)
                 end
 
-                -- buang bibit yang gagal 5x berturut-turut (akan dicek ulang saat scan berikutnya)
+                -- buang bibit yang gagal 2x berturut-turut (akan dicek ulang saat scan berikutnya)
                 local kept = {}
                 for _, id in ipairs(SiramState.Ids) do
-                    if (SiramState.Fails[id] or 0) < 5 then table.insert(kept, id) end
+                    if (SiramState.Fails[id] or 0) < 2 then table.insert(kept, id) end
                 end
                 SiramState.Ids = kept
 
@@ -8524,10 +8550,57 @@ table.insert(Connections, NextLahanBtn.Activated:Connect(function()
     updateLahanDisplay()
 end))
 
+-- Daftar pilihan lahan: tekan tombol untuk membuka/menutup, pilih item untuk mengganti lahan
+local LahanMenu = Instance.new("Frame")
+LahanMenu.Name = "LahanMenu"
+LahanMenu.Size = UDim2.new(1, 0, 0, #LAHAN_CATEGORIES * 24 + 8)
+LahanMenu.Position = UDim2.new(0, 0, 0, 0)
+LahanMenu.BackgroundColor3 = Color3.fromRGB(6, 2, 12)
+LahanMenu.BackgroundTransparency = 0.05
+LahanMenu.BorderSizePixel = 0
+LahanMenu.ZIndex = 200
+LahanMenu.Visible = false
+-- ditaruh di ScreenGui agar tidak tertutup elemen lain (bukan di dalam panel)
+LahanMenu.Parent = LahanDisplayBtn:FindFirstAncestorOfClass("ScreenGui") or LahanDisplayBtn.Parent
+LahanMenu.ClipsDescendants = false
+Instance.new("UICorner", LahanMenu).CornerRadius = UDim.new(0, 6)
+local LahanMenuStroke = Instance.new("UIStroke", LahanMenu)
+LahanMenuStroke.Color = Color3.fromRGB(255, 62, 165)
+LahanMenuStroke.Thickness = 1
+
+local LahanMenuLayout = Instance.new("UIListLayout")
+LahanMenuLayout.Padding = UDim.new(0, 2)
+LahanMenuLayout.SortOrder = Enum.SortOrder.LayoutOrder
+LahanMenuLayout.Parent = LahanMenu
+
+for idx, lname in ipairs(LAHAN_CATEGORIES) do
+    local item = Instance.new("TextButton")
+    item.Size = UDim2.new(1, -8, 0, 22)
+    item.LayoutOrder = idx
+    item.BackgroundColor3 = Color3.fromRGB(14, 5, 22)
+    item.BorderSizePixel = 0
+    item.Font = Enum.Font.GothamBold
+    item.Text = lname .. " (" .. #(LAHAN_PRESETS[lname] or {}) .. " Plots)"
+    item.TextColor3 = Color3.fromRGB(230, 240, 240)
+    item.TextSize = 10
+    item.AutoButtonColor = false
+    item.ZIndex = 201
+    item.Parent = LahanMenu
+    table.insert(Connections, item.Activated:Connect(function()
+        currentLahanIndex = idx
+        LahanMenu.Visible = false
+        updateLahanDisplay()
+    end))
+end
+
 table.insert(Connections, LahanDisplayBtn.Activated:Connect(function()
-    currentLahanIndex = currentLahanIndex + 1
-    if currentLahanIndex > #LAHAN_CATEGORIES then currentLahanIndex = 1 end
-    updateLahanDisplay()
+    if not LahanMenu.Visible then
+        -- posisikan daftar tepat di bawah tombol pilihan lahan
+        local ap, asz = LahanDisplayBtn.AbsolutePosition, LahanDisplayBtn.AbsoluteSize
+        LahanMenu.Position = UDim2.fromOffset(ap.X, ap.Y + asz.Y + 4)
+        LahanMenu.Size = UDim2.fromOffset(asz.X, #LAHAN_CATEGORIES * 24 + 8)
+    end
+    LahanMenu.Visible = not LahanMenu.Visible
 end))
 
 -- Toggle Auto TP Button (Plant)
