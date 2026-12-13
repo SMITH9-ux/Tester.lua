@@ -4393,12 +4393,12 @@ end
 
 
 -- ========================================================
--- AUTO JAM AJAIB: modul target kosan level 9/10 dari script pengganti
+-- AUTO JAM AJAIB: modul target kosan level 10 dari script pengganti
 -- ========================================================
 local JamAjaibHub = (function()
     local Config = {
         TargetLv10      = true,   -- deteksi & tembak kosan level 10
-        TargetLv9       = true,   -- deteksi & tembak kosan level 9
+        PrioritizeLongest = true, -- true = tembak dulu kosan yang sisa waktunya paling lama
         OwnKosanOnly    = true,   -- deteksi hanya ke kost milik kita sendiri
         AutoEquip       = true,   -- otomatis equip tool Jam Ajaib dari Backpack
         WaitTenant      = true,   -- deteksi jika tidak ada penyewa dan tunggu sampai ada penyewa
@@ -4419,6 +4419,19 @@ local JamAjaibHub = (function()
             ["bukan rumah"] = true,
             ["belum ada penyewa"] = true, -- "Jam Ajaib cuma bekerja di rumah yang sedang disewa."
         }
+        local BLOCKED_PHRASES = { "bukan rumah", "belum ada penyewa" }
+        local function hasBlockedText(...)
+            for i = 1, select("#", ...) do
+                local v = select(i, ...)
+                if type(v) == "string" then
+                    local t = string.lower(v)
+                    for _, phrase in ipairs(BLOCKED_PHRASES) do
+                        if string.find(t, phrase, 1, true) then return true end
+                    end
+                end
+            end
+            return false
+        end
         local function isBlockedTitle(title)
             if type(title) ~= "string" then return false end
             return BLOCKED_TITLES[string.lower((title:gsub("^%s+", ""):gsub("%s+$", "")))] == true
@@ -4468,9 +4481,9 @@ local JamAjaibHub = (function()
                         local okDis = pcall(function() c:Disable() end)
                         if okDis then
                             table.insert(disabled, c)
-                            local wrapper = function(title, ...)
-                                if isBlockedTitle(title) then return end
-                                return fn(title, ...)
+                            local wrapper = function(...)
+                                if hasBlockedText(...) then return end
+                                return fn(...)
                             end
                             wrapFns[wrapper] = true
                             table.insert(wrappers, NotifyEvent.OnClientEvent:Connect(wrapper))
@@ -4493,6 +4506,25 @@ local JamAjaibHub = (function()
         else
             warn("[Jam Ajaib] Executor tidak mendukung getconnections, blokir notif tidak aktif")
         end
+
+        -- Lapisan kedua: sembunyikan label notif yang berisi frasa diblokir (kalau notif tampil lewat UI lain)
+        local function hideIfBlocked(obj)
+            if not (obj:IsA("TextLabel") or obj:IsA("TextButton")) then return end
+            if not hasBlockedText(obj.Text) then return end
+            obj.Visible = false
+            local p = obj.Parent
+            if p and p:IsA("GuiObject") and #p:GetChildren() <= 4 then p.Visible = false end
+        end
+        local pgui = LocalPlayer:FindFirstChild("PlayerGui")
+        if pgui then
+            for _, d in ipairs(pgui:GetDescendants()) do hideIfBlocked(d) end
+            pgui.DescendantAdded:Connect(function(d)
+                hideIfBlocked(d)
+                if d:IsA("TextLabel") or d:IsA("TextButton") then
+                    d:GetPropertyChangedSignal("Text"):Connect(function() hideIfBlocked(d) end)
+                end
+            end)
+        end
     end
 
     local State = {
@@ -4500,7 +4532,6 @@ local JamAjaibHub = (function()
         ShotCount     = 0,
         SuccessCount  = 0,
         DetectedLv10  = 0,
-        DetectedLv9   = 0,
         WaitingTenant = false,
         LastTarget    = "-",
         LastResult    = "Idle",
@@ -4735,11 +4766,27 @@ local JamAjaibHub = (function()
         return nil
     end
 
-    -- Pindai kosan target (Level 10 dan Level 9), dengan filter kepemilikan sendiri
+    -- Baca sisa waktu dari label di kosan: "mm:ss", "x menit", atau "x detik" (dalam detik). nil bila tidak ada
+    local function parseRemainingSec(obj)
+        for _, desc in ipairs(obj:GetDescendants()) do
+            if desc:IsA("TextLabel") or desc:IsA("TextButton") then
+                local t = string.lower(desc.Text or "")
+                local m, sec = string.match(t, "(%d+):(%d%d)")
+                if m then return tonumber(m) * 60 + tonumber(sec) end
+                local mn = string.match(t, "(%d+)%s*menit")
+                if mn then return tonumber(mn) * 60 end
+                local dt = string.match(t, "(%d+)%s*detik")
+                if dt then return tonumber(dt) end
+            end
+        end
+        return nil
+    end
+
+    -- Pindai kosan target (Level 10), dengan filter kepemilikan sendiri
     local function scanKosan()
         local targets = {}
         local seen = {}
-        local count10, count9 = 0, 0
+        local count10 = 0
         local tokens = (typeof(ownerTokens) == "function") and ownerTokens() or nil
 
         local function evaluate(obj)
@@ -4757,7 +4804,6 @@ local JamAjaibHub = (function()
             if lvl then
                 local want = false
                 if lvl == 10 and Config.TargetLv10 then want = true count10 += 1 end
-                if lvl == 9 and Config.TargetLv9 then want = true count9 += 1 end
 
                 if want then
                     seen[obj] = true
@@ -4768,6 +4814,7 @@ local JamAjaibHub = (function()
                         Level = lvl,
                         Id = id,
                         Position = pos,
+                        RemainSec = parseRemainingSec(obj),
                     })
                 end
             end
@@ -4800,7 +4847,13 @@ local JamAjaibHub = (function()
         end
 
         State.DetectedLv10 = count10
-        State.DetectedLv9 = count9
+        if Config.PrioritizeLongest then
+            table.sort(targets, function(a, b)
+                local ra = a.RemainSec or -1
+                local rb = b.RemainSec or -1
+                return ra > rb
+            end)
+        end
         return targets
     end
 
@@ -6222,7 +6275,7 @@ JamInfoText.Size = UDim2.new(1, -20, 1, -8)
 JamInfoText.Position = UDim2.new(0, 10, 0, 4)
 JamInfoText.BackgroundTransparency = 1
 JamInfoText.Font = Enum.Font.Gotham
-JamInfoText.Text = "Target kosan Level 9 & 10 milik sendiri. Auto equip tanpa teleport, deteksi penyewa, cooldown, dan lewati kamar kosong."
+JamInfoText.Text = "Target kosan Level 10 milik sendiri. Auto equip tanpa teleport, deteksi penyewa, cooldown, dan lewati kamar kosong."
 JamInfoText.TextColor3 = Color3.fromRGB(150, 155, 175)
 JamInfoText.TextSize = 9
 JamInfoText.TextWrapped = true
@@ -8709,10 +8762,9 @@ JamAjaibHub.cb.update = function()
     if JamSubStatus and JamSubStatus.Parent then
         local st = JamAjaibHub.State
         JamSubStatus.Text = string.format(
-            "%s | Lv10: %d | Lv9: %d | Tembak: %d | Sukses: %d | Dilewati: %d",
+            "%s | Lv10: %d | Tembak: %d | Sukses: %d | Dilewati: %d",
             tostring(st.LastResult),
             st.DetectedLv10,
-            st.DetectedLv9,
             st.ShotCount,
             st.SuccessCount,
             st.SkipCount
