@@ -635,13 +635,11 @@ pcall(function()
     end
 end)
 
+-- Kirim permintaan bersih ke SERVER (FireServer). Jangan pakai firesignal pada OnClientEvent:
+-- itu menjalankan handler progress milik game dengan argumen yang salah tipe (error string < number / clamp).
 local function fireCleanSignal(targetId)
     if not CleanEvent then return end
-    if typeof(firesignal) == "function" then
-        firesignal(CleanEvent.OnClientEvent, targetId, "Kotor", true)
-    else
-        pcall(function() CleanEvent:FireServer(targetId, "Kotor", true) end)
-    end
+    pcall(function() CleanEvent:FireServer(targetId, "Kotor", true) end)
 end
 
 local function findNearestDirt()
