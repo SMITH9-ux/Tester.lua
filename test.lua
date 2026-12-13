@@ -5446,7 +5446,7 @@ PlantBtnGrad.Color = ColorSequence.new({
 local siramRF = nil
 local SiramState = {
     Running = false, Thread = nil, Ids = {}, Fails = {},
-    Ok = 0, Interval = 0.2, LastStatus = "IDLE", Pending = {}, TeleportNear = true, Cool = {},
+    Ok = 0, Interval = 0.2, LastStatus = "IDLE", Pending = {}, Cool = {},
 }
 local BIBIT_TOOL_KEYWORD = "waterspray"
 
@@ -5609,15 +5609,6 @@ local function trySiram(id)
     if (SiramState.Cool[id] or 0) > os.clock() then
         return false, "jeda setelah ditolak"
     end
-    if SiramState.TeleportNear and typeof(id) == "Instance" and id.Parent then
-        local pos = id:IsA("BasePart") and id.Position or id:GetPivot().Position
-        local char = LocalPlayer.Character
-        local hrp = char and char:FindFirstChild("HumanoidRootPart")
-        if hrp and (hrp.Position - pos).Magnitude > 10 then
-            pcall(function() safeTeleport(pos + Vector3.new(0, 0, 3)) end)
-            task.wait(0.15)
-        end
-    end
     local ok, info = siramInvoke(id)
     if not ok then SiramState.Cool[id] = os.clock() + 10 end
     -- log 10 percobaan pertama: hasil server dan tool yang sedang dipegang (untuk dibandingkan dengan siram manual)
@@ -5757,9 +5748,9 @@ local function startSiram()
     end)
 end
 
-table.insert(Connections, SiramBtn.Activated:Connect(function()
-    if SiramState.Running then stopSiram() else startSiram() end
-end))
+-- Auto Siram sekarang ikut toggle Auto Plant (lihat TogglePlantBtn), tidak punya toggle sendiri
+SiramBtn.Active = false
+SiramBtn.AutoButtonColor = false
 
 -- ========================================================
 -- TAB 2: AUTO CLEAN PAGE
@@ -8723,6 +8714,7 @@ table.insert(Connections, TogglePlantBtn.Activated:Connect(function()
         PlantBadgeText.TextColor3 = Color3.fromRGB(52, 211, 153)
         PlantStatusBadge.BackgroundColor3 = Color3.fromRGB(20, 45, 35)
         startPlantingLoop()
+        if not SiramState.Running then startSiram() end
     else
         PlantBtnGrad.Color = ColorSequence.new({
             ColorSequenceKeypoint.new(0, Color3.fromRGB(244, 63, 94)),
@@ -8733,6 +8725,7 @@ table.insert(Connections, TogglePlantBtn.Activated:Connect(function()
         PlantBadgeText.TextColor3 = Color3.fromRGB(160, 165, 185)
         PlantStatusBadge.BackgroundColor3 = Color3.fromRGB(30, 33, 46)
         stopPlantingLoop()
+        if SiramState.Running then stopSiram() end
     end
 end))
 
